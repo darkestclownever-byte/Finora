@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: ["**"]
   workflow_dispatch:
+    inputs:
+      upload_to_firebase:
+        description: Upload the built APK to Firebase App Distribution
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -54,3 +60,34 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+  firebase-distribution:
+    name: Distribute APK with Firebase
+    needs: assemble-debug
+    if: github.event_name == 'workflow_dispatch' && inputs.upload_to_firebase
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download built APK
+        uses: actions/download-artifact@v4
+        with:
+          name: finora-debug-apk
+          path: dist
+
+      - name: Check Firebase distribution configuration
+        env:
+          FIREBASE_APP_ID: ${{ vars.FIREBASE_APP_ID }}
+          FIREBASE_TESTER_GROUPS: ${{ vars.FIREBASE_TESTER_GROUPS }}
+          FIREBASE_SERVICE_CREDENTIALS: ${{ secrets.FIREBASE_SERVICE_CREDENTIALS }}
+        run: |
+          test -n "$FIREBASE_APP_ID" || { echo "Missing repository variable FIREBASE_APP_ID"; exit 1; }
+          test -n "$FIREBASE_TESTER_GROUPS" || { echo "Missing repository variable FIREBASE_TESTER_GROUPS"; exit 1; }
+          test -n "$FIREBASE_SERVICE_CREDENTIALS" || { echo "Missing secret FIREBASE_SERVICE_CREDENTIALS"; exit 1; }
+
+      - name: Upload to Firebase App Distribution
+        uses: wzieba/Firebase-Distribution-Github-Action@v1
+        with:
+          appId: ${{ vars.FIREBASE_APP_ID }}
+          serviceCredentialsFileContent: ${{ secrets.FIREBASE_SERVICE_CREDENTIALS }}
+          groups: ${{ vars.FIREBASE_TESTER_GROUPS }}
+          file: dist/app-debug.apk
+          releaseNotes: "Finora build ${{ github.sha }}"
