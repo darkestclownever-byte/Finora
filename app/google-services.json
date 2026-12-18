@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "294649897352",
+    "project_id": "finora-91337",
+    "storage_bucket": "finora-91337.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:294649897352:android:440201edff22b18af41a3d",
+        "android_client_info": {
+          "package_name": "com.ultrahacker.finora"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "294649897352-jkk27psvstav2rqstfhls76jevigpsni.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.ultrahacker.finora",
+            "certificate_hash": "b85debd11fe45f1c0e2aab485c5a1d2209f001f0"
+          }
+        },
+        {
+          "client_id": "294649897352-ubh88k5cdai7radl3pgbq5mp27v8eh2t.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCbW71-dU_BQJFSidtarjx10vhVDodCIsw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "294649897352-ubh88k5cdai7radl3pgbq5mp27v8eh2t.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
