@@ -46,12 +46,38 @@ private val Red = Color(0xFFD95D66)
 
 class MainActivity : ComponentActivity() {
     private val vm: FinoraViewModel by viewModels()
-    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); setContent { FinoraApp(vm) } }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        vm.setPendingInvite(InviteLink.parse(intent?.data))
+        setContent { FinoraApp(vm) }
+    }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        vm.setPendingInvite(InviteLink.parse(intent.data))
+    }
 }
 
 @Composable
 private fun FinoraApp(vm: FinoraViewModel) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val authUser by vm.authUser.collectAsStateWithLifecycle()
+    val sessionReady by vm.sessionReady.collectAsStateWithLifecycle()
+    val pendingInvite by vm.pendingInvite.collectAsStateWithLifecycle()
+    val authMessage by vm.message.collectAsStateWithLifecycle()
+    val authBusy by vm.busy.collectAsStateWithLifecycle()
+    val isOwner by vm.isOwner.collectAsStateWithLifecycle()
+    if (authUser == null || !sessionReady) {
+        MaterialTheme(colorScheme = lightColorScheme(primary = Purple, background = CanvasBg, surface = Color.White, onSurface = Ink)) {
+            Surface(Modifier.fillMaxSize(), color = CanvasBg) {
+                AuthScreen(pendingInvite, authMessage, authBusy, onLogin = vm::signIn, onRegister = vm::register)
+                if (pendingInvite != null && authUser != null) {
+                    AcceptInviteDialog(member = null, onDismiss = { vm.clearPendingInvite(); vm.signOut() }, onAccept = vm::acceptInvite, busy = authBusy, message = authMessage)
+                }
+            }
+        }
+        return
+    }
     var pendingCsv by remember { mutableStateOf("") }
     val csvDocument = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri -> if (uri != null) runCatching { context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(pendingCsv) } } }
     val txs by vm.transactions.collectAsStateWithLifecycle(); val members by vm.members.collectAsStateWithLifecycle()
@@ -87,22 +113,31 @@ private fun FinoraApp(vm: FinoraViewModel) {
                 if (!ready) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Purple) }
                 else when (tab) {
                     "Dashboard" -> DashboardScreen(month, { month = month.plusMonths(1) }, { month = month.minusMonths(1) }, members, selectedMember, { selectedMember = it }, monthTx, monthIncome, monthExpense, remaining, budgetTotal, accounts, txs, reminders, onTransaction = { editTx = it; showTx = true }, onReminders = { showReminder = true }, onRecordReminder = { reminder -> pendingReminder=reminder; editTx = TransactionEntity(amount=reminder.amount,date=reminder.dueDate,type=reminder.transactionType,category=reminder.category,accountId=reminder.accountId,description=reminder.title,payerMemberId=members.firstOrNull()?.id?:0L); showTx=true }, onReports = { showReports = true }, hindi = hindi)
-                    "Transactions" -> TransactionsScreen(filtered, accounts, members, categories.map { it.name }.distinct(), query, { query = it }, filterType, { filterType = it }, { editTx = it; showTx = true }, { deleteTx = it }, hindi)
-                    "Budgets" -> BudgetsScreen(month, budgets, txs, members, onAdd = { showBudget = true }, onDelete = { vm.deleteBudget(it) }, hindi = hindi)
-                    "Family" -> FamilyScreen(members, txs, { showMember = true }, { member -> deleteMemberConfirm(member, vm) }, { member, name -> vm.updateMember(member, name) }, hindi)
-                    else -> SettingsScreen(accounts, categories, hindi, { hindi = it; context.getSharedPreferences("finora_settings", 0).edit().putBoolean("hindi", it).apply() }, { showAccount = true }, { showCategory = true }, { showReports = true }, txs, members, { vm.deleteAccount(it) }, { showDeleteData = true })
+                    "Transactions" -> TransactionsScreen(filtered, accounts, members, isOwner, categories.map { it.name }.distinct(), query, { query = it }, filterType, { filterType = it }, { editTx = it; showTx = true }, { deleteTx = it }, hindi)
+                    "Budgets" -> BudgetsScreen(month, budgets, txs, members, isOwner, onAdd = { showBudget = true }, onDelete = { vm.deleteBudget(it) }, hindi = hindi)
+                    "Family" -> FamilyScreen(members, txs, isOwner, { showMember = true }, { member -> deleteMemberConfirm(member, vm) }, { member, name -> vm.updateMember(member, name) }, hindi)
+                    else -> SettingsScreen(accounts, categories, hindi, isOwner, { hindi = it; context.getSharedPreferences("finora_settings", 0).edit().putBoolean("hindi", it).apply() }, { showAccount = true }, { showCategory = true }, { showReports = true }, txs, members, { vm.deleteAccount(it) }, { showDeleteData = true }, { vm.signOut() })
                 }
             }
         }
         if (showTx) TransactionDialog(editTx, accounts, members, categories, onDismiss = { showTx = false; pendingReminder = null }, onSave = { vm.saveTransaction(it); pendingReminder?.let(vm::finishReminder); pendingReminder = null; showTx = false }, hindi = hindi)
-        if (showMember) MemberDialog(onDismiss = { showMember = false }, onSave = { vm.addMember(it, 0xFF6B69D6); showMember = false }, hindi = hindi)
+        if (showMember) InviteMemberDialog(onDismiss = { showMember = false }, onSend = { name, email, phone, relation ->
+            vm.createInvite(name, email, phone, relation) { link ->
+                showMember = false
+                val share = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_SUBJECT, "Finora family invitation"); putExtra(Intent.EXTRA_TEXT, "Join our Finora household. Sign in or create an account, then accept this invite: $link") }
+                runCatching { context.startActivity(Intent.createChooser(share, "Share family invite")) }
+            }
+        })
         if (showAccount) AccountDialog(onDismiss = { showAccount = false }, onSave = { n,k,b -> vm.addAccount(n,k,b); showAccount = false }, hindi = hindi)
         if (showBudget) BudgetDialog(month, members, categories, onDismiss = { showBudget = false }, onSave = { c,a,m -> vm.addBudget(c,a,monthKey,m); showBudget = false }, hindi = hindi)
         if (showReminder) ReminderDialog(accounts, categories, onDismiss = { showReminder = false }, onSave = { title,amount,date,cat,account,repeat,reminderType -> vm.addReminder(title,amount,date,cat,account,repeat,reminderType); showReminder = false }, hindi = hindi)
         if (showCategory) CategoryDialog(onDismiss = { showCategory = false }, onSave = { n,t -> vm.addCategory(n,t); showCategory = false }, hindi = hindi)
         if (showReports) ReportDialog(txs, members, accounts, onDismiss = { showReports = false }, onExport = { csv -> pendingCsv = csv; csvDocument.launch("finora-transactions.csv") }, hindi = hindi)
+        pendingInvite?.let { invite ->
+            AcceptInviteDialog(member = members.firstOrNull { it.inviteId == invite.inviteId }, onDismiss = { vm.clearPendingInvite() }, onAccept = vm::acceptInvite, busy = authBusy, message = authMessage)
+        }
         deleteTx?.let { item -> AlertDialog(onDismissRequest = { deleteTx = null }, title = { Text("Delete transaction?") }, text = { Text("This transaction will be permanently removed from this device.") }, confirmButton = { TextButton(onClick = { vm.deleteTransaction(item); deleteTx = null }) { Text("Delete", color = Red) } }, dismissButton = { TextButton(onClick = { deleteTx = null }) { Text("Cancel") } }) }
-        if (showDeleteData) AlertDialog(onDismissRequest={showDeleteData=false},title={Text("Delete all household data?")},text={Text("This permanently removes transactions, budgets, reminders, accounts and family profiles from this device. Default categories remain available.")},confirmButton={TextButton(onClick={vm.deleteAllHouseholdData();showDeleteData=false}){Text("Delete all",color=Red)}},dismissButton={TextButton(onClick={showDeleteData=false}){Text("Cancel")}})
+        if (showDeleteData) AlertDialog(onDismissRequest={showDeleteData=false},title={Text("Delete household financial activity?")},text={Text("This permanently removes transactions, budgets and reminders from the household. Accounts, family profiles and categories will remain.")},confirmButton={TextButton(onClick={vm.deleteAllHouseholdData();showDeleteData=false}){Text("Delete activity",color=Red)}},dismissButton={TextButton(onClick={showDeleteData=false}){Text("Cancel")}})
     }
 }
 
@@ -185,7 +220,7 @@ private val chartColors = listOf(Color(0xFF625CE5), Color(0xFFFFA45B), Color(0xF
 }
 @Composable private fun ReminderRow(r: ReminderEntity, onRecord:()->Unit) { Card(shape=RoundedCornerShape(16.dp)) { Column(Modifier.fillMaxWidth().padding(14.dp)) { Row(verticalAlignment=Alignment.CenterVertically) { Icon(Icons.Default.NotificationsActive, null, tint=Purple); Column(Modifier.weight(1f).padding(start=10.dp)) { Text(r.title, fontWeight=FontWeight.SemiBold); Text("Due ${dateLabel(r.dueDate)} · ${r.repeat.lowercase()} reminder", color=Muted, fontSize=11.sp) }; Text(formatInr(r.amount), fontWeight=FontWeight.Bold) }; TextButton(onClick=onRecord,modifier=Modifier.align(Alignment.End)){Text("Review & add transaction")} } } }
 
-@Composable private fun TransactionsScreen(txs: List<TransactionEntity>, accounts: List<AccountEntity>, members: List<MemberEntity>, categories: List<String>, query: String, onQuery: (String)->Unit, type: String, onType: (String)->Unit, onEdit: (TransactionEntity)->Unit, onDelete: (TransactionEntity)->Unit, hindi:Boolean) {
+@Composable private fun TransactionsScreen(txs: List<TransactionEntity>, accounts: List<AccountEntity>, members: List<MemberEntity>, canManage:Boolean, categories: List<String>, query: String, onQuery: (String)->Unit, type: String, onType: (String)->Unit, onEdit: (TransactionEntity)->Unit, onDelete: (TransactionEntity)->Unit, hindi:Boolean) {
     var chosenCategory by remember { mutableStateOf("All categories") }; var chosenAccount by remember { mutableStateOf("All accounts") }; var chosenMonth by remember { mutableStateOf("All months") }; var sort by remember { mutableStateOf("Newest first") }
     val monthOptions = listOf("All months") + txs.map { monthFor(it.date) }.filter { it.isNotBlank() }.distinct().sortedDescending()
     val shown = txs.filter { (chosenCategory == "All categories" || it.category == chosenCategory) && (chosenAccount == "All accounts" || accounts.find { a -> a.id == it.accountId }?.name == chosenAccount) && (chosenMonth == "All months" || monthFor(it.date) == chosenMonth) }.let { if (sort == "Oldest first") it.sortedBy { tx -> tx.date } else it.sortedByDescending { tx -> tx.date } }
@@ -200,12 +235,12 @@ private val chartColors = listOf(Color(0xFF625CE5), Color(0xFFFFA45B), Color(0xF
             Box(Modifier.width(145.dp)){SelectField("Sort",sort,listOf("Newest first","Oldest first"),{sort=it})}
         }
         if(shown.isEmpty()) Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){EmptyCard("Nothing found","Try another filter or add your first transaction.",Icons.Default.ReceiptLong)}
-        else LazyColumn(verticalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(top=10.dp,bottom=95.dp)){ items(shown,key={"tx${it.id}"}) { tx -> Row(verticalAlignment=Alignment.CenterVertically) { Box(Modifier.weight(1f)){TxRow(tx,accounts,members,onClick={onEdit(tx)})}; IconButton(onClick={onEdit.bind(tx)}) { Icon(Icons.Default.Edit,null,tint=Muted) }; IconButton(onClick={onDelete.bind(tx)}) { Icon(Icons.Default.DeleteOutline,null,tint=Red) } } } }
+        else LazyColumn(verticalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(top=10.dp,bottom=95.dp)){ items(shown,key={"tx${it.id}"}) { tx -> Row(verticalAlignment=Alignment.CenterVertically) { Box(Modifier.weight(1f)){TxRow(tx,accounts,members,onClick={onEdit(tx)})}; IconButton(onClick={onEdit.bind(tx)}) { Icon(Icons.Default.Edit,null,tint=Muted) }; if(canManage)IconButton(onClick={onDelete.bind(tx)}) { Icon(Icons.Default.DeleteOutline,null,tint=Red) } } } }
     }
 }
 private fun <T> ((T)->Unit).bind(value:T): ()->Unit = { this(value) }
 
-@Composable private fun BudgetsScreen(month:YearMonth,budgets:List<BudgetEntity>,txs:List<TransactionEntity>,members:List<MemberEntity>,onAdd:()->Unit,onDelete:(BudgetEntity)->Unit,hindi:Boolean){
+@Composable private fun BudgetsScreen(month:YearMonth,budgets:List<BudgetEntity>,txs:List<TransactionEntity>,members:List<MemberEntity>,canManage:Boolean,onAdd:()->Unit,onDelete:(BudgetEntity)->Unit,hindi:Boolean){
     val active=budgets.filter{it.month==month.toString()}
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
         item { Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Budgets",fontSize=25.sp,fontWeight=FontWeight.Bold);Text("Plan your household's monthly spending",color=Muted,fontSize=12.sp)};FilledTonalButton(onClick=onAdd){Icon(Icons.Default.Add,null);Text(" Set budget")} } }
@@ -213,37 +248,38 @@ private fun <T> ((T)->Unit).bind(value:T): ()->Unit = { this(value) }
         if(active.isEmpty()) item { EmptyCard("No budgets for this month","Create a household or category budget to track your limits.",Icons.Default.PieChart) }
         items(active,key={"budget${it.id}"}){ b ->
             val used=txs.filter{monthFor(it.date)==b.month && it.type=="Expense" && (b.category=="All expenses"||it.category==b.category) && (b.memberId==0L||splitMap(it.beneficiarySplits).containsKey(b.memberId))}.sumOf{if(b.memberId==0L)it.amount else splitMap(it.beneficiarySplits)[b.memberId]?:0.0}
-            Card(shape=RoundedCornerShape(20.dp)){Column(Modifier.padding(17.dp)){Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(b.category,fontWeight=FontWeight.Bold,fontSize=16.sp);Text(if(b.memberId==0L)"Household budget" else "${members.find{it.id==b.memberId}?.name?:"Member"}'s budget",fontSize=11.sp,color=Muted)};IconButton(onClick={onDelete(b)}){Icon(Icons.Default.DeleteOutline,null,tint=Muted)} };Spacer(Modifier.height(10.dp));LinearProgressIndicator(progress={if(b.amount>0)(used/b.amount).toFloat().coerceIn(0f,1f) else 0f},modifier=Modifier.fillMaxWidth().height(7.dp).clip(CircleShape),color=if(used>b.amount)Red else Purple,trackColor=Color(0xFFEEEEF4));Spacer(Modifier.height(9.dp));Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("${formatInr(used)} used",fontSize=12.sp);Text("${formatInr((b.amount-used).coerceAtLeast(0.0))} left of ${formatInr(b.amount)}",fontSize=12.sp,color=if(used>b.amount)Red else Muted)};if(used/b.amount>=.8) Text(if(used>b.amount)"Over budget" else "Approaching your limit",color=if(used>b.amount)Red else Color(0xFFB07820),fontSize=11.sp,modifier=Modifier.padding(top=8.dp))} }
+            Card(shape=RoundedCornerShape(20.dp)){Column(Modifier.padding(17.dp)){Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(b.category,fontWeight=FontWeight.Bold,fontSize=16.sp);Text(if(b.memberId==0L)"Household budget" else "${members.find{it.id==b.memberId}?.name?:"Member"}'s budget",fontSize=11.sp,color=Muted)};if(canManage)IconButton(onClick={onDelete(b)}){Icon(Icons.Default.DeleteOutline,null,tint=Muted)} };Spacer(Modifier.height(10.dp));LinearProgressIndicator(progress={if(b.amount>0)(used/b.amount).toFloat().coerceIn(0f,1f) else 0f},modifier=Modifier.fillMaxWidth().height(7.dp).clip(CircleShape),color=if(used>b.amount)Red else Purple,trackColor=Color(0xFFEEEEF4));Spacer(Modifier.height(9.dp));Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("${formatInr(used)} used",fontSize=12.sp);Text("${formatInr((b.amount-used).coerceAtLeast(0.0))} left of ${formatInr(b.amount)}",fontSize=12.sp,color=if(used>b.amount)Red else Muted)};if(used/b.amount>=.8) Text(if(used>b.amount)"Over budget" else "Approaching your limit",color=if(used>b.amount)Red else Color(0xFFB07820),fontSize=11.sp,modifier=Modifier.padding(top=8.dp))} }
         }
     }
 }
 
-@Composable private fun FamilyScreen(members:List<MemberEntity>,txs:List<TransactionEntity>,onAdd:()->Unit,onRemove:(MemberEntity)->Unit,onUpdate:(MemberEntity,String)->Unit,hindi:Boolean){
+@Composable private fun FamilyScreen(members:List<MemberEntity>,txs:List<TransactionEntity>,canManage:Boolean,onAdd:()->Unit,onRemove:(MemberEntity)->Unit,onUpdate:(MemberEntity,String)->Unit,hindi:Boolean){
     var confirm by remember{mutableStateOf<MemberEntity?>(null)}
     var editing by remember{mutableStateOf<MemberEntity?>(null)}
-    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){item{Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Family",fontSize=25.sp,fontWeight=FontWeight.Bold);Text("One household, managed on this device",color=Muted,fontSize=12.sp)};FilledTonalButton(onClick=onAdd){Icon(Icons.Default.PersonAdd,null);Text(" Add")}}}
-        item{Card(shape=RoundedCornerShape(20.dp),colors=CardDefaults.cardColors(containerColor=Color(0xFFECEBFF))){Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.PrivacyTip,null,tint=Purple);Text("Your family data stays on this device. Finora does not sync or send invitations.",Modifier.padding(start=10.dp),fontSize=12.sp,color=Ink)}}}
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){item{Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Family",fontSize=25.sp,fontWeight=FontWeight.Bold);Text("Shared through Firebase · invite acceptance required",color=Muted,fontSize=12.sp)};if(canManage)FilledTonalButton(onClick=onAdd){Icon(Icons.Default.PersonAdd,null);Text(" Invite")}}}
+        item{Card(shape=RoundedCornerShape(20.dp),colors=CardDefaults.cardColors(containerColor=Color(0xFFECEBFF))){Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.PrivacyTip,null,tint=Purple);Text("Household records sync through Firebase. A family profile becomes active only after its invite is accepted.",Modifier.padding(start=10.dp),fontSize=12.sp,color=Ink)}}}
         if(members.isEmpty())item{EmptyCard("Add a family member","Profiles help you attribute purchases and understand spending.",Icons.Default.Groups)}
-        items(members,key={"mem${it.id}"}){m->val spend=txs.filter{it.type=="Expense"}.sumOf{splitMap(it.beneficiarySplits)[m.id]?:if(it.beneficiarySplits.isBlank()&&it.payerMemberId==m.id)it.amount else 0.0};Card(shape=RoundedCornerShape(19.dp)){Row(Modifier.fillMaxWidth().padding(15.dp),verticalAlignment=Alignment.CenterVertically){Avatar(m.name,Color(m.color));Column(Modifier.weight(1f).padding(start=12.dp)){Text(m.name,fontWeight=FontWeight.Bold);Text("Spent ${formatInr(spend)} · all time",color=Muted,fontSize=11.sp)};IconButton(onClick={editing=m}){Icon(Icons.Default.Edit,null,tint=Muted)};IconButton(onClick={confirm=m}){Icon(Icons.Default.DeleteOutline,null,tint=Muted)}}}}
+        items(members,key={"mem${it.id}"}){m->val spend=txs.filter{it.type=="Expense"}.sumOf{splitMap(it.beneficiarySplits)[m.id]?:if(it.beneficiarySplits.isBlank()&&it.payerMemberId==m.id)it.amount else 0.0};Card(shape=RoundedCornerShape(19.dp)){Row(Modifier.fillMaxWidth().padding(15.dp),verticalAlignment=Alignment.CenterVertically){Avatar(m.name,Color(m.color));Column(Modifier.weight(1f).padding(start=12.dp)){Text(m.name,fontWeight=FontWeight.Bold);Text(if(m.status=="Invited")"Invite pending · ${m.email}" else "${m.relation.ifBlank { "Family" }} · Spent ${formatInr(spend)}",color=Muted,fontSize=11.sp)};if(canManage&&m.status!="Invited")IconButton(onClick={editing=m}){Icon(Icons.Default.Edit,null,tint=Muted)};if(canManage&&m.relation!="Owner")IconButton(onClick={confirm=m}){Icon(Icons.Default.DeleteOutline,null,tint=Muted)}}}}
     }
     confirm?.let{m->AlertDialog(onDismissRequest={confirm=null},title={Text("Remove ${m.name}?")},text={Text("Past transaction split records remain saved, but this profile will be removed.")},confirmButton={TextButton(onClick={onRemove(m);confirm=null}){Text("Remove",color=Red)}},dismissButton={TextButton(onClick={confirm=null}){Text("Cancel")}})}
     editing?.let{m->MemberDialog(initialName=m.name,onDismiss={editing=null},onSave={name->onUpdate(m,name);editing=null},hindi=hindi)}
 }
 
-@Composable private fun SettingsScreen(accounts:List<AccountEntity>,categories:List<CategoryEntity>,hindi:Boolean,onHindi:(Boolean)->Unit,onAccount:()->Unit,onCategory:()->Unit,onReports:()->Unit,txs:List<TransactionEntity>,members:List<MemberEntity>,onDeleteAccount:(AccountEntity)->Unit,onDeleteData:()->Unit){
+@Composable private fun SettingsScreen(accounts:List<AccountEntity>,categories:List<CategoryEntity>,hindi:Boolean,isOwner:Boolean,onHindi:(Boolean)->Unit,onAccount:()->Unit,onCategory:()->Unit,onReports:()->Unit,txs:List<TransactionEntity>,members:List<MemberEntity>,onDeleteAccount:(AccountEntity)->Unit,onDeleteData:()->Unit,onSignOut:()->Unit){
     val balances=accountBalances(accounts,txs)
     var deletingAccount by remember { mutableStateOf<AccountEntity?>(null) }
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(13.dp)){item{Text("Settings",fontSize=25.sp,fontWeight=FontWeight.Bold);Text("Manage your household setup and data",color=Muted,fontSize=12.sp)}
         item{Text("ACCOUNTS",fontSize=11.sp,fontWeight=FontWeight.Bold,color=Muted,modifier=Modifier.padding(top=8.dp))}
         if(accounts.isEmpty())item{EmptyCard("No accounts","Add an account to record transactions.",Icons.Default.AccountBalanceWallet)}
-        items(accounts,key={"acc${it.id}"}){a->Card(shape=RoundedCornerShape(17.dp)){Row(Modifier.fillMaxWidth().padding(15.dp),verticalAlignment=Alignment.CenterVertically){Icon(accountIcon(a.kind),null,tint=Purple);Column(Modifier.weight(1f).padding(start=12.dp)){Text(a.name,fontWeight=FontWeight.SemiBold);Text("${a.kind} · opening ${formatInr(a.openingBalance)}",color=Muted,fontSize=11.sp)};Text(formatInr(balances[a.id]?:0.0),fontWeight=FontWeight.Bold);if(txs.none{it.accountId==a.id||it.toAccountId==a.id})IconButton(onClick={deletingAccount=a}){Icon(Icons.Default.DeleteOutline,null,tint=Muted)}}}}
+        items(accounts,key={"acc${it.id}"}){a->Card(shape=RoundedCornerShape(17.dp)){Row(Modifier.fillMaxWidth().padding(15.dp),verticalAlignment=Alignment.CenterVertically){Icon(accountIcon(a.kind),null,tint=Purple);Column(Modifier.weight(1f).padding(start=12.dp)){Text(a.name,fontWeight=FontWeight.SemiBold);Text("${a.kind} · opening ${formatInr(a.openingBalance)}",color=Muted,fontSize=11.sp)};Text(formatInr(balances[a.id]?:0.0),fontWeight=FontWeight.Bold);if(isOwner&&txs.none{it.accountId==a.id||it.toAccountId==a.id})IconButton(onClick={deletingAccount=a}){Icon(Icons.Default.DeleteOutline,null,tint=Muted)}}}}
         item{OutlinedButton(onClick=onAccount,modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Add,null);Text(" Add account")}}
         item{Text("PREFERENCES",fontSize=11.sp,fontWeight=FontWeight.Bold,color=Muted,modifier=Modifier.padding(top=8.dp))}
         item{Card(shape=RoundedCornerShape(17.dp)){Row(Modifier.fillMaxWidth().padding(horizontal=15.dp,vertical=9.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Language,null,tint=Purple);Column(Modifier.weight(1f).padding(start=12.dp)){Text("Language",fontWeight=FontWeight.SemiBold);Text("English / हिन्दी",color=Muted,fontSize=11.sp)};Switch(checked=hindi,onCheckedChange=onHindi)}}}
         item{Card(shape=RoundedCornerShape(17.dp),modifier=Modifier.fillMaxWidth().clickable{onCategory()}){Row(Modifier.padding(15.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Category,null,tint=Purple);Text("Manage categories",Modifier.weight(1f).padding(start=12.dp),fontWeight=FontWeight.SemiBold);Text("${categories.size}",color=Muted);Icon(Icons.Default.ChevronRight,null,tint=Muted)}}}
         item{Card(shape=RoundedCornerShape(17.dp),modifier=Modifier.fillMaxWidth().clickable{onReports()}){Row(Modifier.padding(15.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.FileDownload,null,tint=Purple);Column(Modifier.weight(1f).padding(start=12.dp)){Text("Reports & export",fontWeight=FontWeight.SemiBold);Text("Date range, summaries and CSV export",color=Muted,fontSize=11.sp)};Icon(Icons.Default.ChevronRight,null,tint=Muted)}}}
-        item{Card(shape=RoundedCornerShape(18.dp)){Column(Modifier.padding(16.dp)){Text("Privacy & local storage",fontWeight=FontWeight.SemiBold);Text("Finora stores your family finance data locally on this device. No bank connection, SMS access or background transaction import.",color=Muted,fontSize=12.sp,modifier=Modifier.padding(top=7.dp))}}}
-        item{OutlinedButton(onClick=onDeleteData,modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.outlinedButtonColors(contentColor=Red)){Icon(Icons.Default.DeleteForever,null);Text(" Delete household data")}}
+        item{Card(shape=RoundedCornerShape(18.dp)){Column(Modifier.padding(16.dp)){Text("Privacy & local storage",fontWeight=FontWeight.SemiBold);Text("Finance records sync with your Firebase household and are cached locally by Room. No bank connection, SMS access or background transaction import.",color=Muted,fontSize=12.sp,modifier=Modifier.padding(top=7.dp))}}}
+        item{OutlinedButton(onClick=onSignOut,modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Logout,null);Text(" Sign out")}}
+        if(isOwner)item{OutlinedButton(onClick=onDeleteData,modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.outlinedButtonColors(contentColor=Red)){Icon(Icons.Default.DeleteForever,null);Text(" Delete financial activity")}}
         item{Text("FINORA · v1.0",color=Muted,fontSize=10.sp,modifier=Modifier.fillMaxWidth().padding(10.dp),textAlign=androidx.compose.ui.text.style.TextAlign.Center)}
     }
     deletingAccount?.let{a->AlertDialog(onDismissRequest={deletingAccount=null},title={Text("Delete ${a.name}?")},text={Text("This account has no linked transactions and will be removed from this device.")},confirmButton={TextButton(onClick={onDeleteAccount(a);deletingAccount=null}){Text("Delete",color=Red)}},dismissButton={TextButton(onClick={deletingAccount=null}){Text("Cancel")}})}

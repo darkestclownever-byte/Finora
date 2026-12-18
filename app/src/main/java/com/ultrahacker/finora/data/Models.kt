@@ -4,7 +4,17 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 
 @Entity(tableName = "members")
-data class MemberEntity(@PrimaryKey(autoGenerate = true) val id: Long = 0, val name: String, val color: Long = 0xFF6B69D6)
+data class MemberEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val color: Long = 0xFF6B69D6,
+    val email: String = "",
+    val phone: String = "",
+    val relation: String = "",
+    val status: String = "Active",
+    val authUid: String = "",
+    val inviteId: String = ""
+)
 
 @Entity(tableName = "accounts")
 data class AccountEntity(@PrimaryKey(autoGenerate = true) val id: Long = 0, val name: String, val kind: String, val openingBalance: Double = 0.0, val color: Long = 0xFF6B69D6)

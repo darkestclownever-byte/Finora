@@ -97,7 +97,15 @@ internal fun TransactionDialog(existing: TransactionEntity?, accounts: List<Acco
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable internal fun SelectField(label:String,selected:String,options:List<String>,onSelect:(String)->Unit,modifier:Modifier=Modifier){var expanded by remember{mutableStateOf(false)};Box(modifier){OutlinedTextField(selected,{expanded=true},modifier=Modifier.fillMaxWidth(),readOnly=true,singleLine=true,label={Text(label,fontSize=12.sp)},trailingIcon={ExposedDropdownMenuDefaults.TrailingIcon(expanded)},shape=RoundedCornerShape(14.dp));DropdownMenu(expanded=expanded,onDismissRequest={expanded=false},modifier=Modifier.heightIn(max=260.dp)){options.forEach{DropdownMenuItem(text={Text(it)},onClick={onSelect(it);expanded=false})}}}}
+@Composable internal fun SelectField(label:String,selected:String,options:List<String>,onSelect:(String)->Unit,modifier:Modifier=Modifier){
+    var expanded by remember { mutableStateOf(false) }
+    ExposedDropdownMenuBox(expanded=expanded,onExpandedChange={expanded=it},modifier=modifier) {
+        OutlinedTextField(value=selected,onValueChange={},modifier=Modifier.menuAnchor().fillMaxWidth(),readOnly=true,singleLine=true,label={Text(label,fontSize=12.sp)},trailingIcon={ExposedDropdownMenuDefaults.TrailingIcon(expanded=expanded)},shape=RoundedCornerShape(14.dp))
+        ExposedDropdownMenu(expanded=expanded,onDismissRequest={expanded=false}) {
+            options.forEach { option -> DropdownMenuItem(text={Text(option)},onClick={onSelect(option);expanded=false}) }
+        }
+    }
+}
 
 @Composable internal fun MemberDialog(initialName:String="",onDismiss:()->Unit,onSave:(String)->Unit,hindi:Boolean){var name by remember(initialName){mutableStateOf(initialName)};AlertDialog(onDismissRequest=onDismiss,title={Text(if(initialName.isBlank())"Add family member" else "Edit family member")},text={OutlinedTextField(name,{name=it},label={Text("Name *")},singleLine=true,shape=RoundedCornerShape(14.dp))},confirmButton={Button(onClick={onSave(name)},enabled=name.isNotBlank()){Text(if(initialName.isBlank())"Add member" else "Save changes")}},dismissButton={TextButton(onClick=onDismiss){Text("Cancel")}})}
 @Composable internal fun AccountDialog(onDismiss:()->Unit,onSave:(String,String,Double)->Unit,hindi:Boolean){var name by remember{mutableStateOf("")};var kind by remember{mutableStateOf("Cash")};var opening by remember{mutableStateOf("0")};AlertDialog(onDismissRequest=onDismiss,title={Text("Add account")},text={Column(verticalArrangement=Arrangement.spacedBy(10.dp)){OutlinedTextField(name,{name=it},label={Text("Account name *")},singleLine=true,shape=RoundedCornerShape(14.dp));SelectField("Account type",kind,listOf("Cash","Bank","UPI","Wallet","Credit Card"),{kind=it});OutlinedTextField(opening,{opening=it},label={Text("Opening balance (₹)")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true,shape=RoundedCornerShape(14.dp))}},confirmButton={Button(onClick={onSave(name,kind,opening.toDoubleOrNull()?:0.0)},enabled=name.isNotBlank()){Text("Save account")}},dismissButton={TextButton(onClick=onDismiss){Text("Cancel")}})}
