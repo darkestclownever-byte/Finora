@@ -35,18 +35,64 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
         householdId = null
     }
 
-    suspend fun signIn(email: String, password: String, invitation: InviteLink?, phone: String? = null) {
+    suspend fun signIn(email: String, password: String, invitation: InviteLink?, phone: String? = null): InviteLink? {
         val user = auth.signInWithEmailAndPassword(email.trim(), password).await().user ?: error("Login failed")
         if (invitation != null) {
-            require(user.isEmailVerified) { "Verify your email before accepting this family invite." }
+            if (!user.isEmailVerified) {
+                user.sendEmailVerification().await()
+                error("We sent a verification email. Verify it, then sign in again to accept the invite in Finora.")
+            }
             val profileRef = db.collection("users").document(user.uid)
             if (!profileRef.get().await().exists()) profileRef.set(mapOf("uid" to user.uid, "name" to user.displayName.orEmpty(), "email" to email.trim().lowercase(), "phone" to phone.orEmpty(), "householdId" to "")).await()
             stopSync()
             val oldUid = prefs.getString("boundUid", null)
             if (oldUid != user.uid) dao.clearHouseholdTables()
-            return
+            return loadInvite(invitation)
+        }
+        val profile = db.collection("users").document(user.uid).get().await()
+        val householdId = profile.getString("householdId").orEmpty()
+        if (householdId.isBlank()) {
+            val pending = findPendingInvite(user.email ?: email)
+                ?: error("No household is linked to this account and no pending Finora invite was found.")
+            if (!user.isEmailVerified) {
+                user.sendEmailVerification().await()
+                error("We sent a verification email. Verify it, then sign in again to accept the invite in Finora.")
+            }
+            if (!profile.exists()) {
+                db.collection("users").document(user.uid).set(mapOf(
+                    "uid" to user.uid, "name" to user.displayName.orEmpty(), "email" to (user.email ?: email).trim().lowercase(), "phone" to phone.orEmpty(), "householdId" to ""
+                )).await()
+            }
+            stopSync()
+            val oldUid = prefs.getString("boundUid", null)
+            if (oldUid != user.uid) dao.clearHouseholdTables()
+            return pending
         }
         connect(user)
+        return null
+    }
+
+    private suspend fun findPendingInvite(email: String): InviteLink? {
+        val normalizedEmail = email.trim().lowercase()
+        if (normalizedEmail.isBlank()) return null
+        val matches = db.collectionGroup("invites")
+            .whereEqualTo("email", normalizedEmail)
+            .whereEqualTo("status", "pending")
+            .get().await().documents
+        val invite = matches.firstOrNull() ?: return null
+        val householdId = invite.reference.parent.parent?.id ?: return null
+        return InviteLink(householdId, invite.id, invite.getString("name").orEmpty(), invite.getString("phone").orEmpty(), normalizedEmail, invite.getString("relation").orEmpty())
+    }
+
+    private suspend fun loadInvite(link: InviteLink): InviteLink {
+        val snap = db.collection("households").document(link.householdId).collection("invites").document(link.inviteId).get().await()
+        require(snap.exists() && snap.getString("status") == "pending") { "This Finora invitation is not pending." }
+        return link.copy(
+            inviteeName = snap.getString("name").orEmpty(),
+            inviteePhone = snap.getString("phone").orEmpty(),
+            invitedEmail = snap.getString("email").orEmpty(),
+            relation = snap.getString("relation").orEmpty()
+        )
     }
 
     suspend fun register(name: String, phone: String, email: String, password: String, invitation: InviteLink?) {
@@ -61,6 +107,15 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
             auth.signOut()
             error("We sent a verification email. Verify it, then reopen the invite and sign in to accept.")
         } else {
+            val pendingInvite = findPendingInvite(normalizedEmail)
+            if (pendingInvite != null) {
+                db.collection("users").document(user.uid).set(mapOf(
+                    "uid" to user.uid, "name" to name.trim(), "email" to normalizedEmail, "phone" to phone.trim(), "householdId" to ""
+                )).await()
+                user.sendEmailVerification().await()
+                auth.signOut()
+                error("A Finora invite is waiting in the app. Verify this email, then sign in to accept it from your invitations.")
+            }
             createHouseholdForOwner(user, name.trim(), phone.trim(), normalizedEmail)
         }
     }
@@ -123,10 +178,6 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
             batch.commit().await()
         }
         dao.upsertAccounts(additions)
-    }
-
-    fun invitationLink(inviteId: String): String? = householdId?.let { hid ->
-        Uri.Builder().scheme("finora").authority("invite").appendPath(hid).appendPath(inviteId).build().toString()
     }
 
     suspend fun createInvite(name: String, email: String, phone: String, relation: String): String {
@@ -284,7 +335,14 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
 private fun stableAccountId(name: String): Long =
     (UUID.nameUUIDFromBytes("finora-default-account:$name".toByteArray()).leastSignificantBits and Long.MAX_VALUE).coerceAtLeast(1L)
 
-data class InviteLink(val householdId: String, val inviteId: String) {
+data class InviteLink(
+    val householdId: String,
+    val inviteId: String,
+    val inviteeName: String = "",
+    val inviteePhone: String = "",
+    val invitedEmail: String = "",
+    val relation: String = ""
+) {
     companion object { fun parse(uri: Uri?): InviteLink? = uri?.takeIf { it.scheme == "finora" && it.host == "invite" }?.pathSegments?.takeIf { it.size == 2 }?.let { InviteLink(it[0], it[1]) } }
 }
 

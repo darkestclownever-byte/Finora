@@ -67,24 +67,25 @@ internal fun InviteMemberDialog(onDismiss:()->Unit,onSend:(String,String,String,
     var name by remember { mutableStateOf("") }; var email by remember { mutableStateOf("") }; var phone by remember { mutableStateOf("") }; var relation by remember { mutableStateOf("Spouse") }
     var error by remember { mutableStateOf("") }
     AlertDialog(onDismissRequest=onDismiss,title={Text("Invite family member")},text={Column(Modifier.heightIn(max=500.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-        Text("After creating the invite, an email draft opens for you to send. They join only after signing in with the invited email and accepting the link.",fontSize=12.sp,color=Color.Gray)
+        Text("This invite stays inside Finora. The invited person signs in with this email address, then reviews and accepts the invitation in their app.",fontSize=12.sp,color=Color.Gray)
         OutlinedTextField(name,{name=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("Full name *")},shape=RoundedCornerShape(14.dp))
         OutlinedTextField(phone,{phone=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("Mobile number *")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Phone),shape=RoundedCornerShape(14.dp))
         OutlinedTextField(email,{email=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("Email address *")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Email),shape=RoundedCornerShape(14.dp))
         SelectField("Relation *",relation,listOf("Spouse","Child","Parent","Sibling","Grandparent","Other"),{relation=it})
         if(error.isNotBlank())Text(error,color=Color(0xFFD34D58),fontSize=12.sp)
-    }},confirmButton={Button(onClick={when{ name.isBlank()->error="Enter their name."; phone.filter{it.isDigit()}.length<10->error="Enter a valid mobile number."; !email.contains("@")||email.endsWith("@")->error="Enter a valid email address."; relation.isBlank()->error="Choose a relation."; else->{error="";onSend(name.trim(),email.trim(),phone.trim(),relation)} }}){Text("Create invite")}},dismissButton={TextButton(onClick=onDismiss){Text("Cancel")}})
+    }},confirmButton={Button(onClick={when{ name.isBlank()->error="Enter their name."; phone.filter{it.isDigit()}.length<10->error="Enter a valid mobile number."; !email.contains("@")||email.endsWith("@")->error="Enter a valid email address."; relation.isBlank()->error="Choose a relation."; else->{error="";onSend(name.trim(),email.trim(),phone.trim(),relation)} }}){Text("Invite in Finora")}},dismissButton={TextButton(onClick=onDismiss){Text("Cancel")}})
 }
 
 @Composable
-internal fun AcceptInviteDialog(member: MemberEntity?, onDismiss:()->Unit, onAccept:(String,String)->Unit, busy:Boolean, message:String) {
-    var name by remember(member?.id) { mutableStateOf(member?.name.orEmpty()) }
-    var phone by remember(member?.id) { mutableStateOf(member?.phone.orEmpty()) }
+internal fun AcceptInviteDialog(member: MemberEntity?, invite: InviteLink?, onDismiss:()->Unit, onAccept:(String,String)->Unit, busy:Boolean, message:String) {
+    var name by remember(member?.id, invite?.inviteId) { mutableStateOf(member?.name ?: invite?.inviteeName.orEmpty()) }
+    var phone by remember(member?.id, invite?.inviteId) { mutableStateOf(member?.phone ?: invite?.inviteePhone.orEmpty()) }
     AlertDialog(onDismissRequest=onDismiss,title={Text("Accept family invitation")},text={Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
         Text("Confirm the invited profile details. The invite stays pending until you accept.",fontSize=12.sp,color=Color.Gray)
         OutlinedTextField(name,{name=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("Name *")},shape=RoundedCornerShape(14.dp))
         OutlinedTextField(phone,{phone=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("Mobile number *")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Phone),shape=RoundedCornerShape(14.dp))
-        member?.email?.let{Text("Invite email: $it",fontSize=12.sp,color=Color.Gray)}
+        (member?.email?.takeIf { it.isNotBlank() } ?: invite?.invitedEmail?.takeIf { it.isNotBlank() })?.let { Text("Invitation for: $it",fontSize=12.sp,color=Color.Gray) }
+        (member?.relation?.takeIf { it.isNotBlank() } ?: invite?.relation?.takeIf { it.isNotBlank() })?.let { Text("Relation: $it",fontSize=12.sp,color=Color.Gray) }
         if(message.isNotBlank())Text(message,color=Color(0xFFD34D58),fontSize=12.sp)
     }},confirmButton={Button(onClick={onAccept(name,phone)},enabled=!busy&&name.isNotBlank()&&phone.filter{it.isDigit()}.length>=10){Text(if(busy)"Accepting…" else "Accept invite")}},dismissButton={TextButton(onClick=onDismiss){Text("Not now")}})
 }

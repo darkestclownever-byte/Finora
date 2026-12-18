@@ -57,9 +57,9 @@ class FinoraViewModel(app: Application) : AndroidViewModel(app) {
 
     fun signIn(email: String, password: String, phone: String = "") = authJob {
         val invite = _pendingInvite.value
-        cloud.signIn(email, password, invite, phone.takeIf { it.isNotBlank() })
+        val foundInvite = cloud.signIn(email, password, invite, phone.takeIf { it.isNotBlank() })
         _authUser.value = cloud.auth.currentUser
-        if (invite == null) _pendingInvite.value = null
+        _pendingInvite.value = foundInvite
     }
     fun register(name: String, phone: String, email: String, password: String) = authJob {
         cloud.register(name, phone, email, password, _pendingInvite.value)
@@ -82,16 +82,10 @@ class FinoraViewModel(app: Application) : AndroidViewModel(app) {
         finally { _busy.value = false }
     }
 
-    fun createInvite(name: String, email: String, phone: String, relation: String, onLink: (String) -> Unit) = viewModelScope.launch {
+    fun createInvite(name: String, email: String, phone: String, relation: String, onCreated: () -> Unit) = viewModelScope.launch {
         runCatching { cloud.createInvite(name, email, phone, relation) }
-            .onSuccess { onLink(it); _message.value = "Invite created. Send the prepared email to the invitee." }
+            .onSuccess { onCreated(); _message.value = "Invitation is in Finora. It will appear in the invitee's app when they sign in with the invited email." }
             .onFailure { _message.value = it.message ?: "Could not create invite." }
-    }
-
-    fun resendInvite(inviteId: String, onLink: (String) -> Unit) {
-        val link = cloud.invitationLink(inviteId)
-        if (link == null) _message.value = "Sign in to the household before resending this invite."
-        else onLink(link)
     }
 
     private fun authJob(block: suspend () -> Unit) = viewModelScope.launch {

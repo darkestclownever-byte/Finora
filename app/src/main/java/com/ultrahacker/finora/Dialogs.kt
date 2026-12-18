@@ -1,9 +1,5 @@
 package com.ultrahacker.finora
 
-import android.content.Intent
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -34,30 +30,22 @@ internal fun TransactionDialog(existing: TransactionEntity?, accounts: List<Acco
     var category by remember { mutableStateOf(existing?.category ?: if(type=="Income")"Salary" else "Groceries") }
     var account by remember { mutableStateOf(existing?.accountId ?: accounts.firstOrNull()?.id ?: 0L) }
     var toAccount by remember { mutableStateOf(existing?.toAccountId ?: accounts.getOrNull(1)?.id ?: 0L) }
-    var description by remember { mutableStateOf(existing?.description ?: "") }
     var payer by remember(existing?.id, currentMember?.id) { mutableStateOf(currentMember?.id ?: 0L) }
     var scope by remember { mutableStateOf(existing?.scope ?: "Personal") }
     var splitMethod by remember { mutableStateOf(existing?.splitMethod ?: "Equal") }
-    var note by remember { mutableStateOf(existing?.note ?: "") }
-    var tags by remember { mutableStateOf(existing?.tags ?: "") }
-    var receipt by remember { mutableStateOf(existing?.receiptUri ?: "") }
     val savedSplits = remember(existing) { existing?.let { splitMap(it.beneficiarySplits) } ?: emptyMap() }
     val selected = remember(existing?.id, currentMember?.id) { mutableStateListOf<Long>().apply { if(savedSplits.isNotEmpty()) addAll(savedSplits.keys) else currentMember?.let { add(it.id) } } }
     var splitValues by remember { mutableStateOf(if(savedSplits.isNotEmpty()) { if(existing?.splitMethod=="Percentage"&&existing.amount>0) savedSplits.values.joinToString(",") { (it/existing.amount*100.0).toString() } else savedSplits.values.joinToString(",") } else "") }
     var error by remember { mutableStateOf("") }
-    val context = LocalContext.current
-    val receiptPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) { runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }; receipt = uri.toString() }
-    }
     val catList = categories.filter { it.type == if(type=="Income") "Income" else "Expense" }.map { it.name }.ifEmpty { if(type=="Income") FinoraViewModel.incomeCategories else FinoraViewModel.expenseCategories }
     AlertDialog(onDismissRequest=onDismiss, modifier=Modifier.fillMaxWidth(), title={Row(verticalAlignment=Alignment.CenterVertically){Text(if(existing==null||existing.id==0L)"Add transaction" else "Edit transaction",Modifier.weight(1f),fontWeight=FontWeight.Bold);IconButton(onClick=onDismiss){Icon(Icons.Default.Close,"Close")}}},
         text={ Column(Modifier.fillMaxWidth().heightIn(max=560.dp).verticalScroll(rememberScrollState()), verticalArrangement=Arrangement.spacedBy(11.dp)) {
             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("Income","Expense","Transfer").forEach{FilterChip(selected=type==it,onClick={type=it;if(it=="Income")category="Salary" else if(it=="Expense")category="Groceries"},label={Text(it,fontSize=12.sp)})}}
             OutlinedTextField(amount,{amount=it.filter { c->c.isDigit()||c=='.' }},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("Amount (₹) *")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),shape=RoundedCornerShape(14.dp))
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedTextField(date,{date=it},Modifier.weight(1f),singleLine=true,label={Text("Date (YYYY-MM-DD) *")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Ascii),shape=RoundedCornerShape(14.dp)); SelectField("Category",category,catList,{category=it},Modifier.weight(1f))}
+            if(type=="Transfer") OutlinedTextField(date,{date=it},Modifier.fillMaxWidth(),singleLine=true,label={Text("Date (YYYY-MM-DD) *")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Ascii),shape=RoundedCornerShape(14.dp))
+            else Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedTextField(date,{date=it},Modifier.weight(1f),singleLine=true,label={Text("Date (YYYY-MM-DD) *")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Ascii),shape=RoundedCornerShape(14.dp)); SelectField("Category",category,catList,{category=it},Modifier.weight(1f))}
             SelectField("Account / payment method",accounts.find{it.id==account}?.name ?: "Choose account",accounts.map{it.name},{ name -> account=accounts.find{it.name==name}?.id?:0L })
             if(type=="Transfer") SelectField("Transfer to account",accounts.firstOrNull{it.id==toAccount}?.name ?: "Choose destination",accounts.filter{it.id!=account}.map{it.name},{name->toAccount=accounts.find{it.name==name}?.id?:0L})
-            OutlinedTextField(description,{description=it},Modifier.fillMaxWidth(),singleLine=true,label={Text("${if(type=="Income")"Source" else "Description / merchant"} (optional)")},shape=RoundedCornerShape(14.dp))
             Text("This entry is for you · ${currentMember?.name ?: "Loading profile…"}",fontSize=12.sp,color=Color.Gray)
             if(type!="Transfer") {
                 Row(verticalAlignment=Alignment.CenterVertically){Text("Who was it for?",Modifier.weight(1f),fontWeight=FontWeight.SemiBold,fontSize=13.sp);FilterChip(selected=scope=="Personal",onClick={scope="Personal";selected.clear();if(payer>0)selected.add(payer)},label={Text("Personal")});Spacer(Modifier.width(5.dp));FilterChip(selected=scope=="Shared",onClick={scope="Shared";if(selected.size<2)members.filter{it.id!=payer}.firstOrNull()?.let{selected.add(it.id)}},label={Text("Shared")})}
@@ -69,10 +57,6 @@ internal fun TransactionDialog(existing: TransactionEntity?, accounts: List<Acco
                     Text("${selected.size} members selected",color=Color.Gray,fontSize=11.sp)
                 }
             }
-            OutlinedTextField(note,{note=it},Modifier.fillMaxWidth(),label={Text("Note (optional)")},shape=RoundedCornerShape(14.dp))
-            OutlinedTextField(tags,{tags=it},Modifier.fillMaxWidth(),singleLine=true,label={Text("Tags, comma separated (optional)")},shape=RoundedCornerShape(14.dp))
-            OutlinedTextField(receipt,{receipt=it},Modifier.fillMaxWidth(),singleLine=true,label={Text("Receipt reference / URI (optional)")},shape=RoundedCornerShape(14.dp))
-            OutlinedButton(onClick={receiptPicker.launch(arrayOf("image/*","application/pdf"))},modifier=Modifier.fillMaxWidth()){Text(if(receipt.isBlank())"Attach receipt image or PDF" else "Choose a different receipt")}
             if(error.isNotBlank()) Text(error,color=Color(0xFFD43F4F),fontSize=12.sp)
         }}, confirmButton={ Button(onClick={
             val value=amount.toDoubleOrNull(); val parsed=runCatching{LocalDate.parse(date)}.getOrNull()
@@ -90,7 +74,7 @@ internal fun TransactionDialog(existing: TransactionEntity?, accounts: List<Acco
                 else {
                     val allocated=if(splitMethod=="Percentage"&&scope=="Shared")splitAmounts.map{value*it/100.0}else splitAmounts
                     val splits=ids.zip(allocated).joinToString(","){(id,amt)->"$id:$amt"}
-                    onSave(TransactionEntity(id=existing?.id?:0,amount=value,date=date,type=type,category=if(type=="Transfer")"Transfer" else category,accountId=account,toAccountId=if(type=="Transfer")toAccount else 0,description=description.trim(),payerMemberId=payer,beneficiarySplits=splits,scope=if(type=="Transfer")"Personal" else scope,splitMethod=splitMethod,note=note.trim(),tags=tags.trim(),receiptUri=receipt.trim()))
+                    onSave(TransactionEntity(id=existing?.id?:0,amount=value,date=date,type=type,category=if(type=="Transfer")"Transfer" else category,accountId=account,toAccountId=if(type=="Transfer")toAccount else 0,description=existing?.description.orEmpty(),payerMemberId=payer,beneficiarySplits=splits,scope=if(type=="Transfer")"Personal" else scope,splitMethod=splitMethod,note=existing?.note.orEmpty(),tags=existing?.tags.orEmpty(),receiptUri=existing?.receiptUri.orEmpty(),createdByUid=existing?.createdByUid.orEmpty()))
                 }
             }
         },enabled=accounts.isNotEmpty()&&currentMember!=null){Text("Save transaction")} },dismissButton={TextButton(onClick=onDismiss){Text("Cancel")}})
