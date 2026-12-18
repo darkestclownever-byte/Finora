@@ -57,9 +57,9 @@ class FinoraViewModel(app: Application) : AndroidViewModel(app) {
 
     fun signIn(email: String, password: String, phone: String = "") = authJob {
         val invite = _pendingInvite.value
-        cloud.signIn(email, password, invite, phone.takeIf { it.isNotBlank() })
+        val foundInvite = cloud.signIn(email, password, invite, phone.takeIf { it.isNotBlank() })
         _authUser.value = cloud.auth.currentUser
-        if (invite == null) _pendingInvite.value = null
+        _pendingInvite.value = foundInvite
     }
     fun register(name: String, phone: String, email: String, password: String) = authJob {
         cloud.register(name, phone, email, password, _pendingInvite.value)
@@ -82,9 +82,9 @@ class FinoraViewModel(app: Application) : AndroidViewModel(app) {
         finally { _busy.value = false }
     }
 
-    fun createInvite(name: String, email: String, phone: String, relation: String, onLink: (String) -> Unit) = viewModelScope.launch {
+    fun createInvite(name: String, email: String, phone: String, relation: String, onCreated: () -> Unit) = viewModelScope.launch {
         runCatching { cloud.createInvite(name, email, phone, relation) }
-            .onSuccess { onLink(it); _message.value = "Invite created. Share the link and ask them to accept it." }
+            .onSuccess { onCreated(); _message.value = "Invitation is in Finora. It will appear in the invitee's app when they sign in with the invited email." }
             .onFailure { _message.value = it.message ?: "Could not create invite." }
     }
 
@@ -109,14 +109,17 @@ class FinoraViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun saveTransaction(item: TransactionEntity) = viewModelScope.launch { dataJob {
-        if (item.id == 0L) { val created = item.copy(id = newId()); dao.addTransaction(created); cloud.save(created) }
-        else { dao.updateTransaction(item); cloud.save(item) }
+        val uid = cloud.auth.currentUser?.uid ?: error("Sign in before adding a transaction.")
+        val member = dao.members().first().firstOrNull { it.authUid == uid }
+            ?: error("Your family profile is still syncing. Please try again in a moment.")
+        if (item.id != 0L && (item.createdByUid != uid || item.payerMemberId != member.id)) {
+            error("You can edit only transactions you entered for yourself.")
+        }
+        val owned = item.copy(payerMemberId = member.id, createdByUid = uid)
+        if (owned.id == 0L) { val created = owned.copy(id = newId()); dao.addTransaction(created); cloud.save(created) }
+        else { dao.updateTransaction(owned); cloud.save(owned) }
     } }
     fun deleteTransaction(item: TransactionEntity) = viewModelScope.launch { dataJob { dao.deleteTransaction(item); cloud.delete("transactions", item.id) } }
-    fun addMember(name: String, color: Long) = viewModelScope.launch { dataJob {
-        val item = MemberEntity(id = newId(), name = name.trim(), color = color, status = "Active")
-        dao.addMember(item); cloud.save(item)
-    } }
     fun updateMember(member: MemberEntity, name: String) = viewModelScope.launch { dataJob { val updated = member.copy(name = name.trim()); dao.updateMember(updated); cloud.save(updated) } }
     fun deleteMember(item: MemberEntity) = viewModelScope.launch { dataJob { cloud.deleteMember(item); dao.deleteMember(item) } }
     fun addAccount(name: String, kind: String, opening: Double) = viewModelScope.launch { dataJob {

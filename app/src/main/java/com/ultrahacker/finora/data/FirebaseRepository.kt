@@ -17,14 +17,17 @@ import kotlinx.coroutines.tasks.await
 import java.util.UUID
 
 /** Firestore is the shared source of truth; Room remains the UI's offline-first cache. */
+private const val FIRESTORE_DATABASE_ID = "ai-studio-android-promptfl-784d1c15-252b-4af0-9c97-94d14f96a053"
+
 class FirebaseRepository(context: Context, private val dao: FinoraDao) {
     val auth: FirebaseAuth = FirebaseAuth.getInstance()
-    private val db: FirebaseFirestore = FirebaseFirestore.getInstance()
+    private val db: FirebaseFirestore = FirebaseFirestore.getInstance(FIRESTORE_DATABASE_ID)
     private val storage: FirebaseStorage = FirebaseStorage.getInstance()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val prefs = context.applicationContext.getSharedPreferences("finora_cloud", Context.MODE_PRIVATE)
     @Volatile private var householdId: String? = null
     @Volatile private var listeners: List<ListenerRegistration> = emptyList()
+    private val defaultAccounts = listOf("Account", "UPI", "Credit Card", "Cash", "Wallet").map { AccountEntity(id = stableAccountId(it), name = it, kind = it) }
 
     fun isOwner(): Boolean = auth.currentUser?.uid != null && auth.currentUser?.uid == householdId
 
@@ -34,18 +37,64 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
         householdId = null
     }
 
-    suspend fun signIn(email: String, password: String, invitation: InviteLink?, phone: String? = null) {
+    suspend fun signIn(email: String, password: String, invitation: InviteLink?, phone: String? = null): InviteLink? {
         val user = auth.signInWithEmailAndPassword(email.trim(), password).await().user ?: error("Login failed")
         if (invitation != null) {
-            require(user.isEmailVerified) { "Verify your email before accepting this family invite." }
+            if (!user.isEmailVerified) {
+                user.sendEmailVerification().await()
+                error("We sent a verification email. Verify it, then sign in again to accept the invite in Finora.")
+            }
             val profileRef = db.collection("users").document(user.uid)
             if (!profileRef.get().await().exists()) profileRef.set(mapOf("uid" to user.uid, "name" to user.displayName.orEmpty(), "email" to email.trim().lowercase(), "phone" to phone.orEmpty(), "householdId" to "")).await()
             stopSync()
             val oldUid = prefs.getString("boundUid", null)
             if (oldUid != user.uid) dao.clearHouseholdTables()
-            return
+            return loadInvite(invitation)
+        }
+        val profile = db.collection("users").document(user.uid).get().await()
+        val householdId = profile.getString("householdId").orEmpty()
+        if (householdId.isBlank()) {
+            val pending = findPendingInvite(user.email ?: email)
+                ?: error("No household is linked to this account and no pending Finora invite was found.")
+            if (!user.isEmailVerified) {
+                user.sendEmailVerification().await()
+                error("We sent a verification email. Verify it, then sign in again to accept the invite in Finora.")
+            }
+            if (!profile.exists()) {
+                db.collection("users").document(user.uid).set(mapOf(
+                    "uid" to user.uid, "name" to user.displayName.orEmpty(), "email" to (user.email ?: email).trim().lowercase(), "phone" to phone.orEmpty(), "householdId" to ""
+                )).await()
+            }
+            stopSync()
+            val oldUid = prefs.getString("boundUid", null)
+            if (oldUid != user.uid) dao.clearHouseholdTables()
+            return pending
         }
         connect(user)
+        return null
+    }
+
+    private suspend fun findPendingInvite(email: String): InviteLink? {
+        val normalizedEmail = email.trim().lowercase()
+        if (normalizedEmail.isBlank()) return null
+        val matches = db.collectionGroup("invites")
+            .whereEqualTo("email", normalizedEmail)
+            .whereEqualTo("status", "pending")
+            .get().await().documents
+        val invite = matches.firstOrNull() ?: return null
+        val householdId = invite.reference.parent.parent?.id ?: return null
+        return InviteLink(householdId, invite.id, invite.getString("name").orEmpty(), invite.getString("phone").orEmpty(), normalizedEmail, invite.getString("relation").orEmpty())
+    }
+
+    private suspend fun loadInvite(link: InviteLink): InviteLink {
+        val snap = db.collection("households").document(link.householdId).collection("invites").document(link.inviteId).get().await()
+        require(snap.exists() && snap.getString("status") == "pending") { "This Finora invitation is not pending." }
+        return link.copy(
+            inviteeName = snap.getString("name").orEmpty(),
+            inviteePhone = snap.getString("phone").orEmpty(),
+            invitedEmail = snap.getString("email").orEmpty(),
+            relation = snap.getString("relation").orEmpty()
+        )
     }
 
     suspend fun register(name: String, phone: String, email: String, password: String, invitation: InviteLink?) {
@@ -60,6 +109,15 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
             auth.signOut()
             error("We sent a verification email. Verify it, then reopen the invite and sign in to accept.")
         } else {
+            val pendingInvite = findPendingInvite(normalizedEmail)
+            if (pendingInvite != null) {
+                db.collection("users").document(user.uid).set(mapOf(
+                    "uid" to user.uid, "name" to name.trim(), "email" to normalizedEmail, "phone" to phone.trim(), "householdId" to ""
+                )).await()
+                user.sendEmailVerification().await()
+                auth.signOut()
+                error("A Finora invite is waiting in the app. Verify this email, then sign in to accept it from your invitations.")
+            }
             createHouseholdForOwner(user, name.trim(), phone.trim(), normalizedEmail)
         }
     }
@@ -87,6 +145,7 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
         dao.upsertMembers(listOf(owner.copy(id = if (owner.id == 0L) newId() else owner.id)))
         householdId = hid
         prefs.edit().putString("boundUid", user.uid).apply()
+        ensureDefaultAccounts(hid)
         uploadLocalSnapshot(hid)
         attachListeners(hid)
     }
@@ -100,7 +159,27 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
         if (oldUid != user.uid) dao.clearHouseholdTables()
         prefs.edit().putString("boundUid", user.uid).apply()
         householdId = hid
+        ensureDefaultAccounts(hid)
         attachListeners(hid)
+    }
+
+    private suspend fun ensureDefaultAccounts(hid: String) {
+        val collection = db.collection("households").document(hid).collection("accounts")
+        val remote = collection.get().await().documents.associateBy { it.getString("name").orEmpty() to it.getString("kind").orEmpty() }
+        val local = dao.accounts().first().associateBy { it.name to it.kind }
+        val additions = defaultAccounts.map { preset ->
+            remote[preset.name to preset.kind]?.toAccount() ?: local[preset.name to preset.kind] ?: preset
+        }
+        val missing = defaultAccounts.filter { (it.name to it.kind) !in remote }
+        if (missing.isNotEmpty()) {
+            val batch = db.batch()
+            missing.forEach { preset ->
+                val account = additions.first { it.name == preset.name && it.kind == preset.kind }
+                batch.set(collection.document(account.id.toString()), account.toCloud())
+            }
+            batch.commit().await()
+        }
+        dao.upsertAccounts(additions)
     }
 
     suspend fun createInvite(name: String, email: String, phone: String, relation: String): String {
@@ -241,13 +320,13 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
 
     private fun MemberEntity.toCloud() = mapOf("id" to id, "name" to name, "color" to color, "email" to email, "phone" to phone, "relation" to relation, "status" to status, "authUid" to authUid, "inviteId" to inviteId)
     private fun AccountEntity.toCloud() = mapOf("id" to id, "name" to name, "kind" to kind, "openingBalance" to openingBalance, "color" to color)
-    private fun TransactionEntity.toCloud() = mapOf("id" to id, "amount" to amount, "date" to date, "type" to type, "category" to category, "accountId" to accountId, "toAccountId" to toAccountId, "description" to description, "payerMemberId" to payerMemberId, "beneficiarySplits" to beneficiarySplits, "scope" to scope, "splitMethod" to splitMethod, "note" to note, "tags" to tags, "receiptUri" to receiptUri)
+    private fun TransactionEntity.toCloud() = mapOf("id" to id, "amount" to amount, "date" to date, "type" to type, "category" to category, "accountId" to accountId, "toAccountId" to toAccountId, "description" to description, "payerMemberId" to payerMemberId, "beneficiarySplits" to beneficiarySplits, "scope" to scope, "splitMethod" to splitMethod, "note" to note, "tags" to tags, "receiptUri" to receiptUri, "createdByUid" to createdByUid)
     private fun BudgetEntity.toCloud() = mapOf("id" to id, "category" to category, "amount" to amount, "month" to month, "memberId" to memberId)
     private fun ReminderEntity.toCloud() = mapOf("id" to id, "title" to title, "amount" to amount, "dueDate" to dueDate, "category" to category, "accountId" to accountId, "repeat" to repeat, "transactionType" to transactionType, "completed" to completed)
     private fun CategoryEntity.toCloud() = mapOf("name" to name, "type" to type)
     private fun DocumentSnapshot.toMember() = MemberEntity(id = long("id"), name = getString("name").orEmpty(), color = long("color", 0xFF6B69D6), email = getString("email").orEmpty(), phone = getString("phone").orEmpty(), relation = getString("relation").orEmpty(), status = getString("status") ?: "Active", authUid = getString("authUid").orEmpty(), inviteId = getString("inviteId").orEmpty())
     private fun DocumentSnapshot.toAccount() = AccountEntity(id = long("id"), name = getString("name").orEmpty(), kind = getString("kind").orEmpty(), openingBalance = double("openingBalance"), color = long("color", 0xFF6B69D6))
-    private fun DocumentSnapshot.toTransaction() = TransactionEntity(id = long("id"), amount = double("amount"), date = getString("date").orEmpty(), type = getString("type").orEmpty(), category = getString("category").orEmpty(), accountId = long("accountId"), toAccountId = long("toAccountId"), description = getString("description").orEmpty(), payerMemberId = long("payerMemberId"), beneficiarySplits = getString("beneficiarySplits").orEmpty(), scope = getString("scope") ?: "Personal", splitMethod = getString("splitMethod") ?: "Equal", note = getString("note").orEmpty(), tags = getString("tags").orEmpty(), receiptUri = getString("receiptUri").orEmpty())
+    private fun DocumentSnapshot.toTransaction() = TransactionEntity(id = long("id"), amount = double("amount"), date = getString("date").orEmpty(), type = getString("type").orEmpty(), category = getString("category").orEmpty(), accountId = long("accountId"), toAccountId = long("toAccountId"), description = getString("description").orEmpty(), payerMemberId = long("payerMemberId"), beneficiarySplits = getString("beneficiarySplits").orEmpty(), scope = getString("scope") ?: "Personal", splitMethod = getString("splitMethod") ?: "Equal", note = getString("note").orEmpty(), tags = getString("tags").orEmpty(), receiptUri = getString("receiptUri").orEmpty(), createdByUid = getString("createdByUid").orEmpty())
     private fun DocumentSnapshot.toBudget() = BudgetEntity(id = long("id"), category = getString("category").orEmpty(), amount = double("amount"), month = getString("month").orEmpty(), memberId = long("memberId"))
     private fun DocumentSnapshot.toReminder() = ReminderEntity(id = long("id"), title = getString("title").orEmpty(), amount = double("amount"), dueDate = getString("dueDate").orEmpty(), category = getString("category").orEmpty(), accountId = long("accountId"), repeat = getString("repeat") ?: "Never", transactionType = getString("transactionType") ?: "Expense", completed = getBoolean("completed") ?: false)
     private fun DocumentSnapshot.toCategory() = CategoryEntity(name = getString("name") ?: id, type = getString("type").orEmpty())
@@ -255,7 +334,17 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
     private fun DocumentSnapshot.double(key: String) = getDouble(key) ?: getLong(key)?.toDouble() ?: 0.0
 }
 
-data class InviteLink(val householdId: String, val inviteId: String) {
+private fun stableAccountId(name: String): Long =
+    (UUID.nameUUIDFromBytes("finora-default-account:$name".toByteArray()).leastSignificantBits and Long.MAX_VALUE).coerceAtLeast(1L)
+
+data class InviteLink(
+    val householdId: String,
+    val inviteId: String,
+    val inviteeName: String = "",
+    val inviteePhone: String = "",
+    val invitedEmail: String = "",
+    val relation: String = ""
+) {
     companion object { fun parse(uri: Uri?): InviteLink? = uri?.takeIf { it.scheme == "finora" && it.host == "invite" }?.pathSegments?.takeIf { it.size == 2 }?.let { InviteLink(it[0], it[1]) } }
 }
 

@@ -35,7 +35,8 @@ data class TransactionEntity(
     val splitMethod: String = "Equal",
     val note: String = "",
     val tags: String = "",
-    val receiptUri: String = ""
+    val receiptUri: String = "",
+    val createdByUid: String = ""
 )
 
 @Entity(tableName = "budgets")
