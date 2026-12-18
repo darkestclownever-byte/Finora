@@ -25,6 +25,7 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
     private val prefs = context.applicationContext.getSharedPreferences("finora_cloud", Context.MODE_PRIVATE)
     @Volatile private var householdId: String? = null
     @Volatile private var listeners: List<ListenerRegistration> = emptyList()
+    private val defaultAccounts = listOf("Account", "UPI", "Credit Card", "Cash", "Wallet").map { AccountEntity(id = stableAccountId(it), name = it, kind = it) }
 
     fun isOwner(): Boolean = auth.currentUser?.uid != null && auth.currentUser?.uid == householdId
 
@@ -87,6 +88,7 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
         dao.upsertMembers(listOf(owner.copy(id = if (owner.id == 0L) newId() else owner.id)))
         householdId = hid
         prefs.edit().putString("boundUid", user.uid).apply()
+        ensureDefaultAccounts(hid)
         uploadLocalSnapshot(hid)
         attachListeners(hid)
     }
@@ -100,7 +102,31 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
         if (oldUid != user.uid) dao.clearHouseholdTables()
         prefs.edit().putString("boundUid", user.uid).apply()
         householdId = hid
+        ensureDefaultAccounts(hid)
         attachListeners(hid)
+    }
+
+    private suspend fun ensureDefaultAccounts(hid: String) {
+        val collection = db.collection("households").document(hid).collection("accounts")
+        val remote = collection.get().await().documents.associateBy { it.getString("name").orEmpty() to it.getString("kind").orEmpty() }
+        val local = dao.accounts().first().associateBy { it.name to it.kind }
+        val additions = defaultAccounts.map { preset ->
+            remote[preset.name to preset.kind]?.toAccount() ?: local[preset.name to preset.kind] ?: preset
+        }
+        val missing = defaultAccounts.filter { (it.name to it.kind) !in remote }
+        if (missing.isNotEmpty()) {
+            val batch = db.batch()
+            missing.forEach { preset ->
+                val account = additions.first { it.name == preset.name && it.kind == preset.kind }
+                batch.set(collection.document(account.id.toString()), account.toCloud())
+            }
+            batch.commit().await()
+        }
+        dao.upsertAccounts(additions)
+    }
+
+    fun invitationLink(inviteId: String): String? = householdId?.let { hid ->
+        Uri.Builder().scheme("finora").authority("invite").appendPath(hid).appendPath(inviteId).build().toString()
     }
 
     suspend fun createInvite(name: String, email: String, phone: String, relation: String): String {
@@ -241,19 +267,22 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
 
     private fun MemberEntity.toCloud() = mapOf("id" to id, "name" to name, "color" to color, "email" to email, "phone" to phone, "relation" to relation, "status" to status, "authUid" to authUid, "inviteId" to inviteId)
     private fun AccountEntity.toCloud() = mapOf("id" to id, "name" to name, "kind" to kind, "openingBalance" to openingBalance, "color" to color)
-    private fun TransactionEntity.toCloud() = mapOf("id" to id, "amount" to amount, "date" to date, "type" to type, "category" to category, "accountId" to accountId, "toAccountId" to toAccountId, "description" to description, "payerMemberId" to payerMemberId, "beneficiarySplits" to beneficiarySplits, "scope" to scope, "splitMethod" to splitMethod, "note" to note, "tags" to tags, "receiptUri" to receiptUri)
+    private fun TransactionEntity.toCloud() = mapOf("id" to id, "amount" to amount, "date" to date, "type" to type, "category" to category, "accountId" to accountId, "toAccountId" to toAccountId, "description" to description, "payerMemberId" to payerMemberId, "beneficiarySplits" to beneficiarySplits, "scope" to scope, "splitMethod" to splitMethod, "note" to note, "tags" to tags, "receiptUri" to receiptUri, "createdByUid" to createdByUid)
     private fun BudgetEntity.toCloud() = mapOf("id" to id, "category" to category, "amount" to amount, "month" to month, "memberId" to memberId)
     private fun ReminderEntity.toCloud() = mapOf("id" to id, "title" to title, "amount" to amount, "dueDate" to dueDate, "category" to category, "accountId" to accountId, "repeat" to repeat, "transactionType" to transactionType, "completed" to completed)
     private fun CategoryEntity.toCloud() = mapOf("name" to name, "type" to type)
     private fun DocumentSnapshot.toMember() = MemberEntity(id = long("id"), name = getString("name").orEmpty(), color = long("color", 0xFF6B69D6), email = getString("email").orEmpty(), phone = getString("phone").orEmpty(), relation = getString("relation").orEmpty(), status = getString("status") ?: "Active", authUid = getString("authUid").orEmpty(), inviteId = getString("inviteId").orEmpty())
     private fun DocumentSnapshot.toAccount() = AccountEntity(id = long("id"), name = getString("name").orEmpty(), kind = getString("kind").orEmpty(), openingBalance = double("openingBalance"), color = long("color", 0xFF6B69D6))
-    private fun DocumentSnapshot.toTransaction() = TransactionEntity(id = long("id"), amount = double("amount"), date = getString("date").orEmpty(), type = getString("type").orEmpty(), category = getString("category").orEmpty(), accountId = long("accountId"), toAccountId = long("toAccountId"), description = getString("description").orEmpty(), payerMemberId = long("payerMemberId"), beneficiarySplits = getString("beneficiarySplits").orEmpty(), scope = getString("scope") ?: "Personal", splitMethod = getString("splitMethod") ?: "Equal", note = getString("note").orEmpty(), tags = getString("tags").orEmpty(), receiptUri = getString("receiptUri").orEmpty())
+    private fun DocumentSnapshot.toTransaction() = TransactionEntity(id = long("id"), amount = double("amount"), date = getString("date").orEmpty(), type = getString("type").orEmpty(), category = getString("category").orEmpty(), accountId = long("accountId"), toAccountId = long("toAccountId"), description = getString("description").orEmpty(), payerMemberId = long("payerMemberId"), beneficiarySplits = getString("beneficiarySplits").orEmpty(), scope = getString("scope") ?: "Personal", splitMethod = getString("splitMethod") ?: "Equal", note = getString("note").orEmpty(), tags = getString("tags").orEmpty(), receiptUri = getString("receiptUri").orEmpty(), createdByUid = getString("createdByUid").orEmpty())
     private fun DocumentSnapshot.toBudget() = BudgetEntity(id = long("id"), category = getString("category").orEmpty(), amount = double("amount"), month = getString("month").orEmpty(), memberId = long("memberId"))
     private fun DocumentSnapshot.toReminder() = ReminderEntity(id = long("id"), title = getString("title").orEmpty(), amount = double("amount"), dueDate = getString("dueDate").orEmpty(), category = getString("category").orEmpty(), accountId = long("accountId"), repeat = getString("repeat") ?: "Never", transactionType = getString("transactionType") ?: "Expense", completed = getBoolean("completed") ?: false)
     private fun DocumentSnapshot.toCategory() = CategoryEntity(name = getString("name") ?: id, type = getString("type").orEmpty())
     private fun DocumentSnapshot.long(key: String, default: Long = 0L) = getLong(key) ?: default
     private fun DocumentSnapshot.double(key: String) = getDouble(key) ?: getLong(key)?.toDouble() ?: 0.0
 }
+
+private fun stableAccountId(name: String): Long =
+    (UUID.nameUUIDFromBytes("finora-default-account:$name".toByteArray()).leastSignificantBits and Long.MAX_VALUE).coerceAtLeast(1L)
 
 data class InviteLink(val householdId: String, val inviteId: String) {
     companion object { fun parse(uri: Uri?): InviteLink? = uri?.takeIf { it.scheme == "finora" && it.host == "invite" }?.pathSegments?.takeIf { it.size == 2 }?.let { InviteLink(it[0], it[1]) } }

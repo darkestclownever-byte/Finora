@@ -1,7 +1,11 @@
 package com.ultrahacker.finora
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -83,6 +87,7 @@ private fun FinoraApp(vm: FinoraViewModel) {
     val txs by vm.transactions.collectAsStateWithLifecycle(); val members by vm.members.collectAsStateWithLifecycle()
     val accounts by vm.accounts.collectAsStateWithLifecycle(); val budgets by vm.budgets.collectAsStateWithLifecycle()
     val reminders by vm.reminders.collectAsStateWithLifecycle(); val categories by vm.categories.collectAsStateWithLifecycle()
+    val currentMember = members.firstOrNull { it.authUid == authUser?.uid }
     val ready by vm.ready.collectAsStateWithLifecycle()
     var tab by remember { mutableStateOf("Dashboard") }; var month by remember { mutableStateOf(YearMonth.now()) }
     var selectedMember by remember { mutableStateOf(0L) }; var query by remember { mutableStateOf("") }; var filterType by remember { mutableStateOf("All") }
@@ -112,20 +117,19 @@ private fun FinoraApp(vm: FinoraViewModel) {
             Column(Modifier.fillMaxSize().padding(padding)) {
                 if (!ready) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Purple) }
                 else when (tab) {
-                    "Dashboard" -> DashboardScreen(month, { month = month.plusMonths(1) }, { month = month.minusMonths(1) }, members, selectedMember, { selectedMember = it }, monthTx, monthIncome, monthExpense, remaining, budgetTotal, accounts, txs, reminders, onTransaction = { editTx = it; showTx = true }, onReminders = { showReminder = true }, onRecordReminder = { reminder -> pendingReminder=reminder; editTx = TransactionEntity(amount=reminder.amount,date=reminder.dueDate,type=reminder.transactionType,category=reminder.category,accountId=reminder.accountId,description=reminder.title,payerMemberId=members.firstOrNull()?.id?:0L); showTx=true }, onReports = { showReports = true }, hindi = hindi)
-                    "Transactions" -> TransactionsScreen(filtered, accounts, members, isOwner, categories.map { it.name }.distinct(), query, { query = it }, filterType, { filterType = it }, { editTx = it; showTx = true }, { deleteTx = it }, hindi)
+                    "Dashboard" -> DashboardScreen(month, { month = month.plusMonths(1) }, { month = month.minusMonths(1) }, members, selectedMember, { selectedMember = it }, monthTx, monthIncome, monthExpense, remaining, budgetTotal, accounts, txs, reminders, onTransaction = { tx -> if(tx.createdByUid==authUser?.uid) { editTx = tx; showTx = true } }, onReminders = { showReminder = true }, onRecordReminder = { reminder -> pendingReminder=reminder; editTx = TransactionEntity(amount=reminder.amount,date=reminder.dueDate,type=reminder.transactionType,category=reminder.category,accountId=reminder.accountId,description=reminder.title,payerMemberId=members.firstOrNull()?.id?:0L); showTx=true }, onReports = { showReports = true }, hindi = hindi)
+                    "Transactions" -> TransactionsScreen(filtered, accounts, members, isOwner, authUser?.uid.orEmpty(), categories.map { it.name }.distinct(), query, { query = it }, filterType, { filterType = it }, { editTx = it; showTx = true }, { deleteTx = it }, hindi)
                     "Budgets" -> BudgetsScreen(month, budgets, txs, members, isOwner, onAdd = { showBudget = true }, onDelete = { vm.deleteBudget(it) }, hindi = hindi)
-                    "Family" -> FamilyScreen(members, txs, isOwner, { showMember = true }, { member -> deleteMemberConfirm(member, vm) }, { member, name -> vm.updateMember(member, name) }, hindi)
+                    "Family" -> FamilyScreen(members, txs, isOwner, { showMember = true }, { member -> deleteMemberConfirm(member, vm) }, { member, name -> vm.updateMember(member, name) }, { member -> vm.resendInvite(member.inviteId) { link -> openInviteEmail(context, member.email, link) } }, hindi)
                     else -> SettingsScreen(accounts, categories, hindi, isOwner, { hindi = it; context.getSharedPreferences("finora_settings", 0).edit().putBoolean("hindi", it).apply() }, { showAccount = true }, { showCategory = true }, { showReports = true }, txs, members, { vm.deleteAccount(it) }, { showDeleteData = true }, { vm.signOut() })
                 }
             }
         }
-        if (showTx) TransactionDialog(editTx, accounts, members, categories, onDismiss = { showTx = false; pendingReminder = null }, onSave = { vm.saveTransaction(it); pendingReminder?.let(vm::finishReminder); pendingReminder = null; showTx = false }, hindi = hindi)
+        if (showTx) TransactionDialog(editTx, accounts, members, currentMember, categories, onDismiss = { showTx = false; pendingReminder = null }, onSave = { vm.saveTransaction(it); pendingReminder?.let(vm::finishReminder); pendingReminder = null; showTx = false }, hindi = hindi)
         if (showMember) InviteMemberDialog(onDismiss = { showMember = false }, onSend = { name, email, phone, relation ->
             vm.createInvite(name, email, phone, relation) { link ->
                 showMember = false
-                val share = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_SUBJECT, "Finora family invitation"); putExtra(Intent.EXTRA_TEXT, "Join our Finora household. Sign in or create an account, then accept this invite: $link") }
-                runCatching { context.startActivity(Intent.createChooser(share, "Share family invite")) }
+                openInviteEmail(context, email, link)
             }
         })
         if (showAccount) AccountDialog(onDismiss = { showAccount = false }, onSave = { n,k,b -> vm.addAccount(n,k,b); showAccount = false }, hindi = hindi)
@@ -220,7 +224,7 @@ private val chartColors = listOf(Color(0xFF625CE5), Color(0xFFFFA45B), Color(0xF
 }
 @Composable private fun ReminderRow(r: ReminderEntity, onRecord:()->Unit) { Card(shape=RoundedCornerShape(16.dp)) { Column(Modifier.fillMaxWidth().padding(14.dp)) { Row(verticalAlignment=Alignment.CenterVertically) { Icon(Icons.Default.NotificationsActive, null, tint=Purple); Column(Modifier.weight(1f).padding(start=10.dp)) { Text(r.title, fontWeight=FontWeight.SemiBold); Text("Due ${dateLabel(r.dueDate)} · ${r.repeat.lowercase()} reminder", color=Muted, fontSize=11.sp) }; Text(formatInr(r.amount), fontWeight=FontWeight.Bold) }; TextButton(onClick=onRecord,modifier=Modifier.align(Alignment.End)){Text("Review & add transaction")} } } }
 
-@Composable private fun TransactionsScreen(txs: List<TransactionEntity>, accounts: List<AccountEntity>, members: List<MemberEntity>, canManage:Boolean, categories: List<String>, query: String, onQuery: (String)->Unit, type: String, onType: (String)->Unit, onEdit: (TransactionEntity)->Unit, onDelete: (TransactionEntity)->Unit, hindi:Boolean) {
+@Composable private fun TransactionsScreen(txs: List<TransactionEntity>, accounts: List<AccountEntity>, members: List<MemberEntity>, canManage:Boolean, currentUid:String, categories: List<String>, query: String, onQuery: (String)->Unit, type: String, onType: (String)->Unit, onEdit: (TransactionEntity)->Unit, onDelete: (TransactionEntity)->Unit, hindi:Boolean) {
     var chosenCategory by remember { mutableStateOf("All categories") }; var chosenAccount by remember { mutableStateOf("All accounts") }; var chosenMonth by remember { mutableStateOf("All months") }; var sort by remember { mutableStateOf("Newest first") }
     val monthOptions = listOf("All months") + txs.map { monthFor(it.date) }.filter { it.isNotBlank() }.distinct().sortedDescending()
     val shown = txs.filter { (chosenCategory == "All categories" || it.category == chosenCategory) && (chosenAccount == "All accounts" || accounts.find { a -> a.id == it.accountId }?.name == chosenAccount) && (chosenMonth == "All months" || monthFor(it.date) == chosenMonth) }.let { if (sort == "Oldest first") it.sortedBy { tx -> tx.date } else it.sortedByDescending { tx -> tx.date } }
@@ -235,7 +239,7 @@ private val chartColors = listOf(Color(0xFF625CE5), Color(0xFFFFA45B), Color(0xF
             Box(Modifier.width(145.dp)){SelectField("Sort",sort,listOf("Newest first","Oldest first"),{sort=it})}
         }
         if(shown.isEmpty()) Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){EmptyCard("Nothing found","Try another filter or add your first transaction.",Icons.Default.ReceiptLong)}
-        else LazyColumn(verticalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(top=10.dp,bottom=95.dp)){ items(shown,key={"tx${it.id}"}) { tx -> Row(verticalAlignment=Alignment.CenterVertically) { Box(Modifier.weight(1f)){TxRow(tx,accounts,members,onClick={onEdit(tx)})}; IconButton(onClick={onEdit.bind(tx)}) { Icon(Icons.Default.Edit,null,tint=Muted) }; if(canManage)IconButton(onClick={onDelete.bind(tx)}) { Icon(Icons.Default.DeleteOutline,null,tint=Red) } } } }
+        else LazyColumn(verticalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(top=10.dp,bottom=95.dp)){ items(shown,key={"tx${it.id}"}) { tx -> Row(verticalAlignment=Alignment.CenterVertically) { Box(Modifier.weight(1f)){TxRow(tx,accounts,members,onClick={if(tx.createdByUid==currentUid)onEdit(tx)})}; if(tx.createdByUid==currentUid)IconButton(onClick={onEdit.bind(tx)}) { Icon(Icons.Default.Edit,null,tint=Muted) }; if(canManage)IconButton(onClick={onDelete.bind(tx)}) { Icon(Icons.Default.DeleteOutline,null,tint=Red) } } } }
     }
 }
 private fun <T> ((T)->Unit).bind(value:T): ()->Unit = { this(value) }
@@ -253,13 +257,13 @@ private fun <T> ((T)->Unit).bind(value:T): ()->Unit = { this(value) }
     }
 }
 
-@Composable private fun FamilyScreen(members:List<MemberEntity>,txs:List<TransactionEntity>,canManage:Boolean,onAdd:()->Unit,onRemove:(MemberEntity)->Unit,onUpdate:(MemberEntity,String)->Unit,hindi:Boolean){
+@Composable private fun FamilyScreen(members:List<MemberEntity>,txs:List<TransactionEntity>,canManage:Boolean,onAdd:()->Unit,onRemove:(MemberEntity)->Unit,onUpdate:(MemberEntity,String)->Unit,onResend:(MemberEntity)->Unit,hindi:Boolean){
     var confirm by remember{mutableStateOf<MemberEntity?>(null)}
     var editing by remember{mutableStateOf<MemberEntity?>(null)}
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){item{Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Family",fontSize=25.sp,fontWeight=FontWeight.Bold);Text("Shared through Firebase · invite acceptance required",color=Muted,fontSize=12.sp)};if(canManage)FilledTonalButton(onClick=onAdd){Icon(Icons.Default.PersonAdd,null);Text(" Invite")}}}
         item{Card(shape=RoundedCornerShape(20.dp),colors=CardDefaults.cardColors(containerColor=Color(0xFFECEBFF))){Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.PrivacyTip,null,tint=Purple);Text("Household records sync through Firebase. A family profile becomes active only after its invite is accepted.",Modifier.padding(start=10.dp),fontSize=12.sp,color=Ink)}}}
         if(members.isEmpty())item{EmptyCard("Add a family member","Profiles help you attribute purchases and understand spending.",Icons.Default.Groups)}
-        items(members,key={"mem${it.id}"}){m->val spend=txs.filter{it.type=="Expense"}.sumOf{splitMap(it.beneficiarySplits)[m.id]?:if(it.beneficiarySplits.isBlank()&&it.payerMemberId==m.id)it.amount else 0.0};Card(shape=RoundedCornerShape(19.dp)){Row(Modifier.fillMaxWidth().padding(15.dp),verticalAlignment=Alignment.CenterVertically){Avatar(m.name,Color(m.color));Column(Modifier.weight(1f).padding(start=12.dp)){Text(m.name,fontWeight=FontWeight.Bold);Text(if(m.status=="Invited")"Invite pending · ${m.email}" else "${m.relation.ifBlank { "Family" }} · Spent ${formatInr(spend)}",color=Muted,fontSize=11.sp)};if(canManage&&m.status!="Invited")IconButton(onClick={editing=m}){Icon(Icons.Default.Edit,null,tint=Muted)};if(canManage&&m.relation!="Owner")IconButton(onClick={confirm=m}){Icon(Icons.Default.DeleteOutline,null,tint=Muted)}}}}
+        items(members,key={"mem${it.id}"}){m->val spend=txs.filter{it.type=="Expense"}.sumOf{splitMap(it.beneficiarySplits)[m.id]?:if(it.beneficiarySplits.isBlank()&&it.payerMemberId==m.id)it.amount else 0.0};Card(shape=RoundedCornerShape(19.dp)){Row(Modifier.fillMaxWidth().padding(15.dp),verticalAlignment=Alignment.CenterVertically){Avatar(m.name,Color(m.color));Column(Modifier.weight(1f).padding(start=12.dp)){Text(m.name,fontWeight=FontWeight.Bold);Text(if(m.status=="Invited")"Invite pending · ${m.email}" else "${m.relation.ifBlank { "Family" }} · Spent ${formatInr(spend)}",color=Muted,fontSize=11.sp);if(canManage&&m.status=="Invited")TextButton(onClick={onResend(m)},contentPadding=PaddingValues(0.dp)){Text("Send invite email")}};if(canManage&&m.status!="Invited")IconButton(onClick={editing=m}){Icon(Icons.Default.Edit,null,tint=Muted)};if(canManage&&m.relation!="Owner")IconButton(onClick={confirm=m}){Icon(Icons.Default.DeleteOutline,null,tint=Muted)}}}}
     }
     confirm?.let{m->AlertDialog(onDismissRequest={confirm=null},title={Text("Remove ${m.name}?")},text={Text("Past transaction split records remain saved, but this profile will be removed.")},confirmButton={TextButton(onClick={onRemove(m);confirm=null}){Text("Remove",color=Red)}},dismissButton={TextButton(onClick={confirm=null}){Text("Cancel")}})}
     editing?.let{m->MemberDialog(initialName=m.name,onDismiss={editing=null},onSave={name->onUpdate(m,name);editing=null},hindi=hindi)}
@@ -285,5 +289,30 @@ private fun <T> ((T)->Unit).bind(value:T): ()->Unit = { this(value) }
     deletingAccount?.let{a->AlertDialog(onDismissRequest={deletingAccount=null},title={Text("Delete ${a.name}?")},text={Text("This account has no linked transactions and will be removed from this device.")},confirmButton={TextButton(onClick={onDeleteAccount(a);deletingAccount=null}){Text("Delete",color=Red)}},dismissButton={TextButton(onClick={deletingAccount=null}){Text("Cancel")}})}
 }
 private fun accountIcon(kind:String)=when(kind){"Bank"->Icons.Default.AccountBalance;"Credit Card"->Icons.Default.CreditCard;"UPI"->Icons.Default.PhoneAndroid;"Wallet"->Icons.Default.AccountBalanceWallet;else->Icons.Default.Payments}
+private fun openInviteEmail(context: android.content.Context, email: String, link: String) {
+    val subject = "Finora family invitation"
+    val body = "You have been invited to join a Finora household. Install/open Finora, sign in with $email, verify your email, and accept this invite:\n\n$link"
+    val mail = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$email")).apply {
+        putExtra(Intent.EXTRA_SUBJECT, subject)
+        putExtra(Intent.EXTRA_TEXT, body)
+    }
+    try {
+        context.startActivity(mail)
+    } catch (_: android.content.ActivityNotFoundException) {
+        val share = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_EMAIL, arrayOf(email))
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, body)
+        }
+        try {
+            context.startActivity(Intent.createChooser(share, "Send Finora invite"))
+        } catch (_: android.content.ActivityNotFoundException) {
+            val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("Finora invite", body))
+            Toast.makeText(context, "Invite link copied. Share it with $email.", Toast.LENGTH_LONG).show()
+        }
+    }
+}
 private fun deleteMemberConfirm(member:MemberEntity,vm:FinoraViewModel){vm.deleteMember(member)}
 private fun hindiLabel(s:String)=when(s){"Dashboard"->"होम";"Transactions"->"लेनदेन";"Budgets"->"बजट";"Family"->"परिवार";else->"सेटिंग"}

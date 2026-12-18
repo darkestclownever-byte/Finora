@@ -55,7 +55,7 @@ interface FinoraDao {
     }
 }
 
-@Database(entities = [MemberEntity::class, AccountEntity::class, TransactionEntity::class, BudgetEntity::class, ReminderEntity::class, CategoryEntity::class], version = 2, exportSchema = false)
+@Database(entities = [MemberEntity::class, AccountEntity::class, TransactionEntity::class, BudgetEntity::class, ReminderEntity::class, CategoryEntity::class], version = 3, exportSchema = false)
 abstract class FinoraDatabase : RoomDatabase() {
     abstract fun dao(): FinoraDao
     companion object {
@@ -69,9 +69,14 @@ abstract class FinoraDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE members ADD COLUMN inviteId TEXT NOT NULL DEFAULT ''")
             }
         }
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE transactions ADD COLUMN createdByUid TEXT NOT NULL DEFAULT ''")
+            }
+        }
         @Volatile private var INSTANCE: FinoraDatabase? = null
         fun get(context: android.content.Context): FinoraDatabase = INSTANCE ?: synchronized(this) {
-            INSTANCE ?: Room.databaseBuilder(context.applicationContext, FinoraDatabase::class.java, "finora.db").addMigrations(MIGRATION_1_2).build().also { INSTANCE = it }
+            INSTANCE ?: Room.databaseBuilder(context.applicationContext, FinoraDatabase::class.java, "finora.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { INSTANCE = it }
         }
     }
 }

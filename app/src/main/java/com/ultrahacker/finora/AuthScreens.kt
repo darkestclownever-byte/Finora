@@ -67,7 +67,7 @@ internal fun InviteMemberDialog(onDismiss:()->Unit,onSend:(String,String,String,
     var name by remember { mutableStateOf("") }; var email by remember { mutableStateOf("") }; var phone by remember { mutableStateOf("") }; var relation by remember { mutableStateOf("Spouse") }
     var error by remember { mutableStateOf("") }
     AlertDialog(onDismissRequest=onDismiss,title={Text("Invite family member")},text={Column(Modifier.heightIn(max=500.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-        Text("They join the household only after signing in with the invited email and accepting the link.",fontSize=12.sp,color=Color.Gray)
+        Text("After creating the invite, an email draft opens for you to send. They join only after signing in with the invited email and accepting the link.",fontSize=12.sp,color=Color.Gray)
         OutlinedTextField(name,{name=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("Full name *")},shape=RoundedCornerShape(14.dp))
         OutlinedTextField(phone,{phone=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("Mobile number *")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Phone),shape=RoundedCornerShape(14.dp))
         OutlinedTextField(email,{email=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("Email address *")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Email),shape=RoundedCornerShape(14.dp))

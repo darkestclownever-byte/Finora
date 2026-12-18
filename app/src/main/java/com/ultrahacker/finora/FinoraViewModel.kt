@@ -84,8 +84,14 @@ class FinoraViewModel(app: Application) : AndroidViewModel(app) {
 
     fun createInvite(name: String, email: String, phone: String, relation: String, onLink: (String) -> Unit) = viewModelScope.launch {
         runCatching { cloud.createInvite(name, email, phone, relation) }
-            .onSuccess { onLink(it); _message.value = "Invite created. Share the link and ask them to accept it." }
+            .onSuccess { onLink(it); _message.value = "Invite created. Send the prepared email to the invitee." }
             .onFailure { _message.value = it.message ?: "Could not create invite." }
+    }
+
+    fun resendInvite(inviteId: String, onLink: (String) -> Unit) {
+        val link = cloud.invitationLink(inviteId)
+        if (link == null) _message.value = "Sign in to the household before resending this invite."
+        else onLink(link)
     }
 
     private fun authJob(block: suspend () -> Unit) = viewModelScope.launch {
@@ -109,14 +115,17 @@ class FinoraViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun saveTransaction(item: TransactionEntity) = viewModelScope.launch { dataJob {
-        if (item.id == 0L) { val created = item.copy(id = newId()); dao.addTransaction(created); cloud.save(created) }
-        else { dao.updateTransaction(item); cloud.save(item) }
+        val uid = cloud.auth.currentUser?.uid ?: error("Sign in before adding a transaction.")
+        val member = dao.members().first().firstOrNull { it.authUid == uid }
+            ?: error("Your family profile is still syncing. Please try again in a moment.")
+        if (item.id != 0L && (item.createdByUid != uid || item.payerMemberId != member.id)) {
+            error("You can edit only transactions you entered for yourself.")
+        }
+        val owned = item.copy(payerMemberId = member.id, createdByUid = uid)
+        if (owned.id == 0L) { val created = owned.copy(id = newId()); dao.addTransaction(created); cloud.save(created) }
+        else { dao.updateTransaction(owned); cloud.save(owned) }
     } }
     fun deleteTransaction(item: TransactionEntity) = viewModelScope.launch { dataJob { dao.deleteTransaction(item); cloud.delete("transactions", item.id) } }
-    fun addMember(name: String, color: Long) = viewModelScope.launch { dataJob {
-        val item = MemberEntity(id = newId(), name = name.trim(), color = color, status = "Active")
-        dao.addMember(item); cloud.save(item)
-    } }
     fun updateMember(member: MemberEntity, name: String) = viewModelScope.launch { dataJob { val updated = member.copy(name = name.trim()); dao.updateMember(updated); cloud.save(updated) } }
     fun deleteMember(item: MemberEntity) = viewModelScope.launch { dataJob { cloud.deleteMember(item); dao.deleteMember(item) } }
     fun addAccount(name: String, kind: String, opening: Double) = viewModelScope.launch { dataJob {

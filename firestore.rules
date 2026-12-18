@@ -11,6 +11,13 @@ service cloud.firestore {
     function isOwner(householdId) {
       return isMember(householdId) && get(accessPath(householdId, request.auth.uid)).data.role == 'owner';
     }
+    function memberPath(householdId, memberId) {
+      return /databases/$(database)/documents/households/$(householdId)/members/$(memberId);
+    }
+    function belongsToCurrentUser(householdId, memberId) {
+      let path = memberPath(householdId, memberId);
+      return signedIn() && exists(path) && get(path).data.authUid == request.auth.uid;
+    }
     function invitePath(householdId, inviteId) {
       return /databases/$(database)/documents/households/$(householdId)/invites/$(inviteId);
     }
@@ -75,10 +82,15 @@ service cloud.firestore {
 
       match /members/{memberId} {
         allow read: if isMember(householdId);
-        allow create: if isOwner(householdId);
-        allow update: if isOwner(householdId)
+        allow create: if isOwner(householdId)
+          && ((request.resource.data.status == 'Invited' && request.resource.data.inviteId is string)
+            || (request.resource.data.relation == 'Owner' && request.resource.data.authUid == request.auth.uid));
+        allow update: if (isOwner(householdId)
+            && request.resource.data.status == resource.data.status
+            && request.resource.data.authUid == resource.data.authUid)
           || (signedIn() && resource.data.inviteId is string
             && inviteAccepted(householdId, resource.data.inviteId)
+            && request.resource.data.status == 'Active'
             && request.resource.data.authUid == request.auth.uid);
         allow delete: if isOwner(householdId);
       }
@@ -86,8 +98,19 @@ service cloud.firestore {
       match /{collection}/{docId} {
         allow read: if isMember(householdId)
           && collection in ['accounts', 'transactions', 'budgets', 'reminders', 'categories'];
-        allow create, update: if isMember(householdId)
-          && collection in ['accounts', 'transactions', 'budgets', 'reminders', 'categories'];
+        allow create: if isMember(householdId) && (
+          collection in ['accounts', 'budgets', 'reminders', 'categories']
+          || (collection == 'transactions'
+            && request.resource.data.createdByUid == request.auth.uid
+            && belongsToCurrentUser(householdId, request.resource.data.payerMemberId))
+        );
+        allow update: if isMember(householdId) && (
+          collection in ['accounts', 'budgets', 'reminders', 'categories']
+          || (collection == 'transactions'
+            && resource.data.createdByUid == request.auth.uid
+            && request.resource.data.createdByUid == request.auth.uid
+            && belongsToCurrentUser(householdId, request.resource.data.payerMemberId))
+        );
         allow delete: if isOwner(householdId)
           && collection in ['accounts', 'transactions', 'budgets', 'reminders', 'categories'];
       }

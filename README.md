@@ -27,5 +27,6 @@ Open the repository in Android Studio (current stable) with Android SDK 35 insta
 - Dashboard with Indian financial-year month navigation, family filter, monthly income/expenses/savings rate, budget remaining, category spending, six-month trends, member splits, recent transactions and reminders.
 - Manual add/edit/delete for income, expenses and transfers. Shared expenses support equal, percentage and custom splits with validation. Transfers affect account balances but not household income/expense totals.
 - Cash, Bank, UPI, Wallet and Credit Card accounts, opening balances, monthly/category/member budgets, custom categories, recurring reminders, custom-range reports and CSV export.
-- Mandatory family-invite fields: name, email, mobile and relation; invitation remains pending until the invited Firebase account accepts it.
+- Mandatory family-invite fields: name, email, mobile and relation; creating an invite opens a pre-addressed email draft (the inviter must tap Send). Pending invites can be emailed again from the Family list and remain pending until the invited Firebase account accepts them.
+- Each household starts with Account, UPI, Credit Card, Cash and Wallet payment methods. A signed-in member can add transactions only for their own profile; shared beneficiary splits can still include other family members.
 - Hindi/English primary navigation/dashboard labels. No sample financial totals are seeded; the initial local profile and zero-balance cash account are setup defaults.
