@@ -1,0 +1,16 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() { return request.auth != null; }
+    function isHouseholdMember(householdId) {
+      return signedIn()
+        && firestore.get(/databases/(default)/documents/households/$(householdId)/access/$(request.auth.uid)).data.uid == request.auth.uid;
+    }
+    match /households/{householdId}/receipts/{ownerUid}/{fileName} {
+      allow read: if isHouseholdMember(householdId);
+      allow write: if isHouseholdMember(householdId) && request.auth.uid == ownerUid
+        && request.resource.size < 10 * 1024 * 1024
+        && (request.resource.contentType.matches('image/.*') || request.resource.contentType == 'application/pdf');
+    }
+  }
+}

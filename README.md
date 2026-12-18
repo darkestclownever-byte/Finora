@@ -1,26 +1,31 @@
 # Finora for Android
 
-Finora is a native Kotlin/Jetpack Compose family finance tracker. It uses Room for local persistence and a single-device household model. No bank, UPI, SMS, email, contact, location, receipt OCR, or automatic transaction import is present.
+Finora is a native Kotlin/Jetpack Compose family finance tracker. Firebase Authentication handles email/password accounts, Firestore stores the shared household records, and Room is the on-device/offline cache. No bank, UPI, SMS, contact, location, automatic transaction import, or receipt OCR integration is included.
 
 ## Project identity
 
 - App name: **Finora**
 - Namespace / application ID: `com.ultrahacker.finora`
 - UI: Jetpack Compose + Material 3
-- Architecture: Activity + ViewModel + Room DAO/database, with Flow-backed state
+- Architecture: ViewModel + Room + Firebase Authentication/Firestore
 - Minimum Android: API 26; compile/target SDK: 35
 
-## Build
+## Firebase setup
 
-Open the repository in Android Studio (current stable) with Android SDK 35 installed, allow Gradle sync, then run the `app` configuration or use `gradle :app:assembleDebug` from an environment with Gradle installed. The GitHub Actions workflow at `.github/workflows/android-build.yml` installs JDK 17, Gradle 8.9, and Android SDK 35, builds the debug APK, and uploads it as the `finora-debug-apk` artifact. For Firebase App Distribution, configure the repository variable `FIREBASE_APP_ID` (the Android app ID from Firebase), the variable `FIREBASE_TESTER_GROUPS` (comma-separated tester group aliases), and the secret `FIREBASE_SERVICE_CREDENTIALS` (service-account JSON contents). Then run **Actions → Android build → Run workflow** and enable **Upload the built APK to Firebase App Distribution**. Do not commit service-account credentials or send them in chat. Firebase App Distribution only distributes the APK; Firebase Authentication/Firestore cloud data sync is not integrated in this app yet. The sandbox used to prepare this source did not include Gradle or an Android SDK, so an APK could not be built or emulator-tested locally.
+1. `app/google-services.json` must be the Firebase Android client config for package `com.ultrahacker.finora`.
+2. In Firebase Console, enable **Email/Password** under Authentication and create a Firestore database.
+3. Publish `firestore.rules` in Firestore → Rules and `storage.rules` in Firebase Storage → Rules before using the app (or select your Firebase project with the Firebase CLI and run `firebase deploy --only firestore:rules,storage`). These rules scope finance documents/receipt uploads to signed-in household members and allow invitees to claim only matching pending invitations.
+4. New users create a Firebase account and household. A member invite stores required name, email, mobile number and relation, then shares a `finora://invite/...` link. The invitee signs in with the invited, email-verified Firebase account and matching mobile number, then must accept before becoming active. The mobile number is collected and matched but is not phone-OTP verified.
+5. Firestore listener snapshots populate Room; changes are written to Room and Firestore. A household's records are shared with authenticated members. The user's email/password is handled by Firebase Auth, not stored in Room.
 
-## Included flows
+## Build and Firebase App Distribution
 
-- Dashboard with Indian financial-year month navigation, family filter, monthly income/expenses/savings rate, budget remaining, expense categories, six-month income/expense trend, shared/personal totals, member splits, recent entries, and reminders.
-- Add, edit, delete, search, and filter income, expense, and transfer entries. Shared expenses support equal, percentage, and custom-amount splits with allocation validation. Transactions are only persisted after tapping **Save transaction**.
-- Cash, Bank, UPI, Wallet, and Credit Card accounts with opening balances and balances derived from entries. Transfers affect account balances only and never household income/expense totals.
-- Member profile add/edit/remove, monthly category/household/member budgets, custom categories, one-time/monthly/yearly bill reminders, custom-range reports, and CSV document export.
-- Optional receipt image/PDF attachment through Android's system document picker; no broad storage permission is requested.
-- Hindi/English primary navigation and dashboard labels; language selection is stored locally. All finance data and app settings stay on-device. Household data can be explicitly deleted in Settings.
+Open the repository in Android Studio (current stable) with Android SDK 35 installed, or use `gradle :app:assembleDebug`. GitHub Actions builds a debug APK and uploads `finora-debug-apk`. For Firebase App Distribution, configure repository variable `FIREBASE_APP_ID`, variable `FIREBASE_TESTER_GROUPS` (comma-separated group aliases), and secret `FIREBASE_SERVICE_CREDENTIALS` (raw service-account JSON contents). Then use **Actions → Android build → Run workflow** and enable **Upload the built APK to Firebase App Distribution**. Never commit service-account credentials or share them in chat. Distribution sends testers an install invitation; Android still requires the user to accept/install the app.
 
-There is intentionally no invite, multi-device sync, or fake/sample financial data. Default categories, a starter “You” household profile, and a zero-opening-balance Cash account are initialized only to make the first manual entry usable.
+## App features
+
+- Dashboard with Indian financial-year month navigation, family filter, monthly income/expenses/savings rate, budget remaining, category spending, six-month trends, member splits, recent transactions and reminders.
+- Manual add/edit/delete for income, expenses and transfers. Shared expenses support equal, percentage and custom splits with validation. Transfers affect account balances but not household income/expense totals.
+- Cash, Bank, UPI, Wallet and Credit Card accounts, opening balances, monthly/category/member budgets, custom categories, recurring reminders, custom-range reports and CSV export.
+- Mandatory family-invite fields: name, email, mobile and relation; invitation remains pending until the invited Firebase account accepts it.
+- Hindi/English primary navigation/dashboard labels. No sample financial totals are seeded; the initial local profile and zero-balance cash account are setup defaults.

@@ -3,6 +3,7 @@ package com.ultrahacker.finora
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.google.firebase.auth.FirebaseUser
 import com.ultrahacker.finora.data.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -15,44 +16,137 @@ import java.text.DecimalFormatSymbols
 
 class FinoraViewModel(app: Application) : AndroidViewModel(app) {
     private val dao = FinoraDatabase.get(app).dao()
+    private val cloud = FirebaseRepository(app, dao)
     val members = dao.members().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val accounts = dao.accounts().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val transactions = dao.transactions().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val budgets = dao.budgets().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val reminders = dao.reminders().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val categories = dao.categories().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _authUser = MutableStateFlow<FirebaseUser?>(null)
+    val authUser = _authUser.asStateFlow()
+    private val _sessionReady = MutableStateFlow(false)
+    val sessionReady = _sessionReady.asStateFlow()
+    private val _isOwner = MutableStateFlow(false)
+    val isOwner = _isOwner.asStateFlow()
+    private val _pendingInvite = MutableStateFlow<InviteLink?>(null)
+    val pendingInvite = _pendingInvite.asStateFlow()
+    private val _message = MutableStateFlow("")
+    val message = _message.asStateFlow()
+    private val _busy = MutableStateFlow(false)
+    val busy = _busy.asStateFlow()
     private val _ready = MutableStateFlow(false)
     val ready = _ready.asStateFlow()
-    init { viewModelScope.launch {
-        dao.addCategories((incomeCategories.map { CategoryEntity(it, "Income") } + expenseCategories.map { CategoryEntity(it, "Expense") }))
-        if (dao.members().first().isEmpty()) dao.addMember(MemberEntity(name = "You", color = 0xFF6B69D6))
-        if (dao.accounts().first().isEmpty()) dao.addAccount(AccountEntity(name = "Cash", kind = "Cash", color = 0xFF20A879))
-        _ready.value = true
+
+    init {
+        viewModelScope.launch {
+            dao.addCategories((incomeCategories.map { CategoryEntity(it, "Income") } + expenseCategories.map { CategoryEntity(it, "Expense") }))
+            if (dao.members().first().isEmpty()) dao.addMember(MemberEntity(name = "You", relation = "Owner"))
+            if (dao.accounts().first().isEmpty()) dao.addAccount(AccountEntity(name = "Cash", kind = "Cash"))
+            _ready.value = true
+            cloud.auth.currentUser?.let { user ->
+                runCatching { cloud.connect(user) }.onSuccess { _authUser.value = user; _sessionReady.value = true; _isOwner.value = cloud.isOwner() }
+                    .onFailure { cloud.auth.signOut(); _message.value = it.localizedMessage ?: "Cloud connection failed." }
+            }
+        }
+    }
+
+    fun setPendingInvite(link: InviteLink?) { if (link != null) _pendingInvite.value = link }
+    fun clearPendingInvite() { _pendingInvite.value = null }
+
+    fun signIn(email: String, password: String, phone: String = "") = authJob {
+        val invite = _pendingInvite.value
+        cloud.signIn(email, password, invite, phone.takeIf { it.isNotBlank() })
+        _authUser.value = cloud.auth.currentUser
+        if (invite == null) _pendingInvite.value = null
+    }
+    fun register(name: String, phone: String, email: String, password: String) = authJob {
+        cloud.register(name, phone, email, password, _pendingInvite.value)
+        _authUser.value = cloud.auth.currentUser
+        _pendingInvite.value = null
+    }
+    fun signOut() { cloud.stopSync(); cloud.auth.signOut(); _authUser.value = null; _sessionReady.value = false; _isOwner.value = false }
+
+    fun acceptInvite(name: String, phone: String) = viewModelScope.launch {
+        _busy.value = true; _message.value = ""
+        try {
+            val user = cloud.auth.currentUser ?: error("Sign in first.")
+            val link = _pendingInvite.value ?: error("Invite link is missing.")
+            cloud.acceptInvitation(user, link, name, phone)
+            cloud.connect(user)
+            _isOwner.value = cloud.isOwner()
+            _sessionReady.value = true
+            _pendingInvite.value = null
+        } catch (e: Exception) { _message.value = e.localizedMessage ?: "Could not accept invite." }
+        finally { _busy.value = false }
+    }
+
+    fun createInvite(name: String, email: String, phone: String, relation: String, onLink: (String) -> Unit) = viewModelScope.launch {
+        runCatching { cloud.createInvite(name, email, phone, relation) }
+            .onSuccess { onLink(it); _message.value = "Invite created. Share the link and ask them to accept it." }
+            .onFailure { _message.value = it.message ?: "Could not create invite." }
+    }
+
+    private fun authJob(block: suspend () -> Unit) = viewModelScope.launch {
+        _busy.value = true; _message.value = ""
+        try {
+            block()
+            _authUser.value = cloud.auth.currentUser
+            _sessionReady.value = cloud.auth.currentUser != null && _pendingInvite.value == null
+            _isOwner.value = cloud.isOwner()
+        } catch (e: Exception) {
+            cloud.stopSync()
+            cloud.auth.signOut()
+            _authUser.value = null
+            _sessionReady.value = false
+            _isOwner.value = false
+            _message.value = e.localizedMessage ?: "Firebase sign-in failed."
+        } finally { _busy.value = false }
+    }
+    private suspend fun dataJob(block: suspend () -> Unit) {
+        try { block(); _message.value = "" } catch (e: Exception) { _message.value = e.localizedMessage ?: "Could not sync this change." }
+    }
+
+    fun saveTransaction(item: TransactionEntity) = viewModelScope.launch { dataJob {
+        if (item.id == 0L) { val created = item.copy(id = newId()); dao.addTransaction(created); cloud.save(created) }
+        else { dao.updateTransaction(item); cloud.save(item) }
     } }
-    fun saveTransaction(item: TransactionEntity) = viewModelScope.launch { if (item.id == 0L) dao.addTransaction(item) else dao.updateTransaction(item) }
-    fun deleteTransaction(item: TransactionEntity) = viewModelScope.launch { dao.deleteTransaction(item) }
-    fun addMember(name: String, color: Long) = viewModelScope.launch { if (name.isNotBlank()) dao.addMember(MemberEntity(name = name.trim(), color = color)) }
-    fun updateMember(member: MemberEntity, name: String) = viewModelScope.launch { if (name.isNotBlank()) dao.updateMember(member.copy(name = name.trim())) }
-    fun addAccount(name: String, kind: String, opening: Double) = viewModelScope.launch { if (name.isNotBlank()) dao.addAccount(AccountEntity(name = name.trim(), kind = kind, openingBalance = opening)) }
-    fun deleteMember(item: MemberEntity) = viewModelScope.launch { dao.deleteMember(item) }
-    fun deleteAccount(item: AccountEntity) = viewModelScope.launch { dao.deleteAccount(item) }
-    fun addBudget(category: String, amount: Double, month: String, memberId: Long) = viewModelScope.launch { if (amount > 0) dao.addBudget(BudgetEntity(category = category, amount = amount, month = month, memberId = memberId)) }
-    fun deleteBudget(item: BudgetEntity) = viewModelScope.launch { dao.deleteBudget(item) }
-    fun addReminder(title: String, amount: Double, due: String, category: String, accountId: Long, repeat: String, transactionType: String) = viewModelScope.launch { dao.addReminder(ReminderEntity(title = title, amount = amount, dueDate = due, category = category, accountId = accountId, repeat = repeat, transactionType = transactionType)) }
-    fun finishReminder(item: ReminderEntity) = viewModelScope.launch {
+    fun deleteTransaction(item: TransactionEntity) = viewModelScope.launch { dataJob { dao.deleteTransaction(item); cloud.delete("transactions", item.id) } }
+    fun addMember(name: String, color: Long) = viewModelScope.launch { dataJob {
+        val item = MemberEntity(id = newId(), name = name.trim(), color = color, status = "Active")
+        dao.addMember(item); cloud.save(item)
+    } }
+    fun updateMember(member: MemberEntity, name: String) = viewModelScope.launch { dataJob { val updated = member.copy(name = name.trim()); dao.updateMember(updated); cloud.save(updated) } }
+    fun deleteMember(item: MemberEntity) = viewModelScope.launch { dataJob { cloud.deleteMember(item); dao.deleteMember(item) } }
+    fun addAccount(name: String, kind: String, opening: Double) = viewModelScope.launch { dataJob {
+        val item = AccountEntity(id = newId(), name = name.trim(), kind = kind, openingBalance = opening); dao.addAccount(item); cloud.save(item)
+    } }
+    fun deleteAccount(item: AccountEntity) = viewModelScope.launch { dataJob { dao.deleteAccount(item); cloud.delete("accounts", item.id) } }
+    fun addBudget(category: String, amount: Double, month: String, memberId: Long) = viewModelScope.launch { dataJob {
+        val item = BudgetEntity(id = newId(), category = category, amount = amount, month = month, memberId = memberId); dao.addBudget(item); cloud.save(item)
+    } }
+    fun deleteBudget(item: BudgetEntity) = viewModelScope.launch { dataJob { dao.deleteBudget(item); cloud.delete("budgets", item.id) } }
+    fun addReminder(title: String, amount: Double, due: String, category: String, accountId: Long, repeat: String, transactionType: String) = viewModelScope.launch { dataJob {
+        val item = ReminderEntity(id = newId(), title = title, amount = amount, dueDate = due, category = category, accountId = accountId, repeat = repeat, transactionType = transactionType); dao.addReminder(item); cloud.save(item)
+    } }
+    fun finishReminder(item: ReminderEntity) = viewModelScope.launch { dataJob {
         if (item.repeat == "Monthly" || item.repeat == "Yearly") {
             val date = runCatching { LocalDate.parse(item.dueDate) }.getOrDefault(LocalDate.now())
-            val next = if (item.repeat == "Monthly") date.plusMonths(1) else date.plusYears(1)
-            dao.updateReminder(item.copy(dueDate = next.toString()))
-        } else dao.deleteReminder(item)
-    }
-    fun deleteReminder(item: ReminderEntity) = viewModelScope.launch { dao.deleteReminder(item) }
-    fun addCategory(name: String, type: String) = viewModelScope.launch { if (name.isNotBlank()) runCatching { dao.addCategory(CategoryEntity(name.trim(), type)) } }
-    fun deleteAllHouseholdData() = viewModelScope.launch {
-        dao.clearTransactions(); dao.clearBudgets(); dao.clearReminders(); dao.clearMembers(); dao.clearAccounts(); dao.clearCategories()
-        dao.addCategories((incomeCategories.map { CategoryEntity(it, "Income") } + expenseCategories.map { CategoryEntity(it, "Expense") }))
-    }
+            val updated = item.copy(dueDate = (if (item.repeat == "Monthly") date.plusMonths(1) else date.plusYears(1)).toString())
+            dao.updateReminder(updated); cloud.save(updated)
+        } else { dao.deleteReminder(item); cloud.delete("reminders", item.id) }
+    } }
+    fun deleteReminder(item: ReminderEntity) = viewModelScope.launch { dataJob { dao.deleteReminder(item); cloud.delete("reminders", item.id) } }
+    fun addCategory(name: String, type: String) = viewModelScope.launch { dataJob {
+        val item = CategoryEntity(name.trim(), type); dao.addCategory(item); cloud.save(item)
+    } }
+    fun deleteAllHouseholdData() = viewModelScope.launch { dataJob { cloud.deleteHouseholdData() } }
     fun currentMonth() = YearMonth.now().toString()
+    private fun newId(): Long = (java.util.UUID.randomUUID().mostSignificantBits and Long.MAX_VALUE).coerceAtLeast(1L)
+
+    override fun onCleared() { cloud.stopSync(); super.onCleared() }
+
     companion object {
         val incomeCategories = listOf("Salary", "Business", "Rent", "Interest", "Gift", "Other")
         val expenseCategories = listOf("Groceries", "Bills", "Rent", "Transport", "Health", "Education", "Dining", "Shopping", "EMI/Loan", "Entertainment", "Travel", "Other")
