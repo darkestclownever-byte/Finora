@@ -67,6 +67,8 @@ private fun FinoraApp(vm: FinoraViewModel) {
     val authMessage by vm.message.collectAsStateWithLifecycle()
     val authBusy by vm.busy.collectAsStateWithLifecycle()
     val isOwner by vm.isOwner.collectAsStateWithLifecycle()
+    val households by vm.households.collectAsStateWithLifecycle()
+    val activeHouseholdId by vm.activeHouseholdId.collectAsStateWithLifecycle()
     if (authUser == null || !sessionReady) {
         MaterialTheme(colorScheme = lightColorScheme(primary = Purple, background = CanvasBg, surface = Color.White, onSurface = Ink)) {
             Surface(Modifier.fillMaxSize(), color = CanvasBg) {
@@ -78,6 +80,8 @@ private fun FinoraApp(vm: FinoraViewModel) {
         }
         return
     }
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(authMessage) { if (authMessage.isNotBlank()) snackbarHostState.showSnackbar(authMessage) }
     var pendingCsv by remember { mutableStateOf("") }
     val csvDocument = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri -> if (uri != null) runCatching { context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(pendingCsv) } } }
     val txs by vm.transactions.collectAsStateWithLifecycle(); val members by vm.members.collectAsStateWithLifecycle()
@@ -101,7 +105,7 @@ private fun FinoraApp(vm: FinoraViewModel) {
             (filterType == "All" || it.type == filterType) && (query.isBlank() || listOf(it.description,it.category,it.note,it.tags).any { s -> s.contains(query, true) }) }.sortedByDescending { it.date }
 
     MaterialTheme(colorScheme = lightColorScheme(primary = Purple, background = CanvasBg, surface = Color.White, onBackground = Ink, onSurface = Ink)) {
-        Scaffold(containerColor = CanvasBg, bottomBar = {
+        Scaffold(containerColor = CanvasBg, snackbarHost = { SnackbarHost(snackbarHostState) }, bottomBar = {
             NavigationBar(containerColor = Color.White, tonalElevation = 8.dp) {
                 listOf("Dashboard" to Icons.Default.Home, "Transactions" to Icons.Default.ReceiptLong, "Budgets" to Icons.Default.PieChart, "Family" to Icons.Default.Groups, "Settings" to Icons.Default.Settings).forEach { (label, icon) ->
                     NavigationBarItem(selected = tab == label, onClick = { tab = label }, icon = { Icon(icon, null) }, label = { Text(if (hindi) hindiLabel(label) else label, fontSize = 10.sp) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = Purple, indicatorColor = Color(0xFFEAE9FF), selectedTextColor = Purple))
@@ -117,7 +121,7 @@ private fun FinoraApp(vm: FinoraViewModel) {
                     "Transactions" -> TransactionsScreen(filtered, accounts, members, isOwner, authUser?.uid.orEmpty(), categories.map { it.name }.distinct(), query, { query = it }, filterType, { filterType = it }, { editTx = it; showTx = true }, { deleteTx = it }, hindi)
                     "Budgets" -> BudgetsScreen(month, budgets, txs, members, isOwner, onAdd = { showBudget = true }, onDelete = { vm.deleteBudget(it) }, hindi = hindi)
                     "Family" -> FamilyScreen(members, txs, isOwner, { showMember = true }, { member -> deleteMemberConfirm(member, vm) }, { member, name -> vm.updateMember(member, name) }, hindi)
-                    else -> SettingsScreen(accounts, categories, hindi, isOwner, { hindi = it; context.getSharedPreferences("finora_settings", 0).edit().putBoolean("hindi", it).apply() }, { showAccount = true }, { showCategory = true }, { showReports = true }, txs, members, { vm.deleteAccount(it) }, { showDeleteData = true }, { vm.signOut() })
+                    else -> SettingsScreen(accounts, categories, hindi, isOwner, households, activeHouseholdId, vm::switchHousehold, { hindi = it; context.getSharedPreferences("finora_settings", 0).edit().putBoolean("hindi", it).apply() }, { showAccount = true }, { showCategory = true }, { showReports = true }, txs, members, { vm.deleteAccount(it) }, { showDeleteData = true }, { vm.signOut() })
                 }
             }
         }
@@ -135,7 +139,7 @@ private fun FinoraApp(vm: FinoraViewModel) {
         pendingInvite?.let { invite ->
             AcceptInviteDialog(member = members.firstOrNull { it.inviteId == invite.inviteId }, invite = invite, onDismiss = { vm.clearPendingInvite() }, onAccept = vm::acceptInvite, busy = authBusy, message = authMessage)
         }
-        deleteTx?.let { item -> AlertDialog(onDismissRequest = { deleteTx = null }, title = { Text("Delete transaction?") }, text = { Text("This transaction will be permanently removed from this device.") }, confirmButton = { TextButton(onClick = { vm.deleteTransaction(item); deleteTx = null }) { Text("Delete", color = Red) } }, dismissButton = { TextButton(onClick = { deleteTx = null }) { Text("Cancel") } }) }
+        deleteTx?.let { item -> AlertDialog(onDismissRequest = { deleteTx = null }, title = { Text("Delete transaction?") }, text = { Text("This transaction will be removed from your household and synced devices.") }, confirmButton = { TextButton(onClick = { vm.deleteTransaction(item); deleteTx = null }) { Text("Delete", color = Red) } }, dismissButton = { TextButton(onClick = { deleteTx = null }) { Text("Cancel") } }) }
         if (showDeleteData) AlertDialog(onDismissRequest={showDeleteData=false},title={Text("Delete household financial activity?")},text={Text("This permanently removes transactions, budgets and reminders from the household. Accounts, family profiles and categories will remain.")},confirmButton={TextButton(onClick={vm.deleteAllHouseholdData();showDeleteData=false}){Text("Delete activity",color=Red)}},dismissButton={TextButton(onClick={showDeleteData=false}){Text("Cancel")}})
     }
 }
@@ -234,7 +238,7 @@ private val chartColors = listOf(Color(0xFF625CE5), Color(0xFFFFA45B), Color(0xF
             Box(Modifier.width(145.dp)){SelectField("Sort",sort,listOf("Newest first","Oldest first"),{sort=it})}
         }
         if(shown.isEmpty()) Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){EmptyCard("Nothing found","Try another filter or add your first transaction.",Icons.Default.ReceiptLong)}
-        else LazyColumn(verticalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(top=10.dp,bottom=95.dp)){ items(shown,key={"tx${it.id}"}) { tx -> Row(verticalAlignment=Alignment.CenterVertically) { Box(Modifier.weight(1f)){TxRow(tx,accounts,members,onClick={if(tx.createdByUid==currentUid)onEdit(tx)})}; if(tx.createdByUid==currentUid)IconButton(onClick={onEdit.bind(tx)}) { Icon(Icons.Default.Edit,null,tint=Muted) }; if(canManage)IconButton(onClick={onDelete.bind(tx)}) { Icon(Icons.Default.DeleteOutline,null,tint=Red) } } } }
+        else LazyColumn(verticalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(top=10.dp,bottom=95.dp)){ items(shown,key={"tx${it.id}"}) { tx -> Row(verticalAlignment=Alignment.CenterVertically) { Box(Modifier.weight(1f)){TxRow(tx,accounts,members,onClick={if(tx.createdByUid==currentUid)onEdit(tx)})}; if(tx.createdByUid==currentUid)IconButton(onClick={onEdit.bind(tx)}) { Icon(Icons.Default.Edit,null,tint=Muted) }; if(canManage || tx.createdByUid==currentUid)IconButton(onClick={onDelete.bind(tx)}) { Icon(Icons.Default.DeleteOutline,null,tint=Red) } } } }
     }
 }
 private fun <T> ((T)->Unit).bind(value:T): ()->Unit = { this(value) }
@@ -264,10 +268,18 @@ private fun <T> ((T)->Unit).bind(value:T): ()->Unit = { this(value) }
     editing?.let{m->MemberDialog(initialName=m.name,onDismiss={editing=null},onSave={name->onUpdate(m,name);editing=null},hindi=hindi)}
 }
 
-@Composable private fun SettingsScreen(accounts:List<AccountEntity>,categories:List<CategoryEntity>,hindi:Boolean,isOwner:Boolean,onHindi:(Boolean)->Unit,onAccount:()->Unit,onCategory:()->Unit,onReports:()->Unit,txs:List<TransactionEntity>,members:List<MemberEntity>,onDeleteAccount:(AccountEntity)->Unit,onDeleteData:()->Unit,onSignOut:()->Unit){
+@Composable private fun SettingsScreen(accounts:List<AccountEntity>,categories:List<CategoryEntity>,hindi:Boolean,isOwner:Boolean,households:List<HouseholdSummary>,activeHouseholdId:String,onSwitchHousehold:(String)->Unit,onHindi:(Boolean)->Unit,onAccount:()->Unit,onCategory:()->Unit,onReports:()->Unit,txs:List<TransactionEntity>,members:List<MemberEntity>,onDeleteAccount:(AccountEntity)->Unit,onDeleteData:()->Unit,onSignOut:()->Unit){
     val balances=accountBalances(accounts,txs)
     var deletingAccount by remember { mutableStateOf<AccountEntity?>(null) }
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(13.dp)){item{Text("Settings",fontSize=25.sp,fontWeight=FontWeight.Bold);Text("Manage your household setup and data",color=Muted,fontSize=12.sp)}
+        if(households.size>1) {
+            val label: (HouseholdSummary) -> String = { household -> "${household.name} · ${if(household.role == "owner") "Owner" else "Member"} · ${household.id.takeLast(4)}" }
+            val options = households.map(label)
+            val selected = households.find { it.id == activeHouseholdId }?.let(label) ?: "Choose household"
+            item { SelectField("Active household", selected, options, { choice ->
+                households.find { label(it) == choice }?.let { onSwitchHousehold(it.id) }
+            }) }
+        }
         item{Text("ACCOUNTS",fontSize=11.sp,fontWeight=FontWeight.Bold,color=Muted,modifier=Modifier.padding(top=8.dp))}
         if(accounts.isEmpty())item{EmptyCard("No accounts","Add an account to record transactions.",Icons.Default.AccountBalanceWallet)}
         items(accounts,key={"acc${it.id}"}){a->Card(shape=RoundedCornerShape(17.dp)){Row(Modifier.fillMaxWidth().padding(15.dp),verticalAlignment=Alignment.CenterVertically){Icon(accountIcon(a.kind),null,tint=Purple);Column(Modifier.weight(1f).padding(start=12.dp)){Text(a.name,fontWeight=FontWeight.SemiBold);Text("${a.kind} · opening ${formatInr(a.openingBalance)}",color=Muted,fontSize=11.sp)};Text(formatInr(balances[a.id]?:0.0),fontWeight=FontWeight.Bold);if(isOwner&&txs.none{it.accountId==a.id||it.toAccountId==a.id})IconButton(onClick={deletingAccount=a}){Icon(Icons.Default.DeleteOutline,null,tint=Muted)}}}}

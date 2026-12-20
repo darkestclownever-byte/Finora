@@ -67,7 +67,7 @@ internal fun InviteMemberDialog(onDismiss:()->Unit,onSend:(String,String,String,
     var name by remember { mutableStateOf("") }; var email by remember { mutableStateOf("") }; var phone by remember { mutableStateOf("") }; var relation by remember { mutableStateOf("Spouse") }
     var error by remember { mutableStateOf("") }
     AlertDialog(onDismissRequest=onDismiss,title={Text("Invite family member")},text={Column(Modifier.heightIn(max=500.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-        Text("This invite stays inside Finora. The invited person signs in with this email address, then reviews and accepts the invitation in their app.",fontSize=12.sp,color=Color.Gray)
+        Text("The invitation appears inside Finora. An email notification is also queued; delivery needs the Firebase Trigger Email extension and SMTP setup.",fontSize=12.sp,color=Color.Gray)
         OutlinedTextField(name,{name=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("Full name *")},shape=RoundedCornerShape(14.dp))
         OutlinedTextField(phone,{phone=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("Mobile number *")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Phone),shape=RoundedCornerShape(14.dp))
         OutlinedTextField(email,{email=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("Email address *")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Email),shape=RoundedCornerShape(14.dp))
@@ -81,7 +81,8 @@ internal fun AcceptInviteDialog(member: MemberEntity?, invite: InviteLink?, onDi
     var name by remember(member?.id, invite?.inviteId) { mutableStateOf(member?.name ?: invite?.inviteeName.orEmpty()) }
     var phone by remember(member?.id, invite?.inviteId) { mutableStateOf(member?.phone ?: invite?.inviteePhone.orEmpty()) }
     AlertDialog(onDismissRequest=onDismiss,title={Text("Accept family invitation")},text={Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
-        Text("Confirm the invited profile details. The invite stays pending until you accept.",fontSize=12.sp,color=Color.Gray)
+        invite?.householdName?.takeIf { it.isNotBlank() }?.let { Text("Household: $it",fontWeight=FontWeight.SemiBold,fontSize=13.sp) }
+        Text("Accepting adds this household to your account and makes it active. Your other household data remains saved; switch households later in Settings.",fontSize=12.sp,color=Color.Gray)
         OutlinedTextField(name,{name=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("Name *")},shape=RoundedCornerShape(14.dp))
         OutlinedTextField(phone,{phone=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("Mobile number *")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Phone),shape=RoundedCornerShape(14.dp))
         (member?.email?.takeIf { it.isNotBlank() } ?: invite?.invitedEmail?.takeIf { it.isNotBlank() })?.let { Text("Invitation for: $it",fontSize=12.sp,color=Color.Gray) }

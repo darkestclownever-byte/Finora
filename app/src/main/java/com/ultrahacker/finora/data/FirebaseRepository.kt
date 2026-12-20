@@ -23,15 +23,22 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val prefs = context.applicationContext.getSharedPreferences("finora_cloud", Context.MODE_PRIVATE)
     @Volatile private var householdId: String? = null
+    @Volatile private var householdRole: String = ""
     @Volatile private var listeners: List<ListenerRegistration> = emptyList()
+    @Volatile private var inviteInboxListener: ListenerRegistration? = null
     private val defaultAccounts = listOf("Account", "UPI", "Credit Card", "Cash", "Wallet").map { AccountEntity(id = stableAccountId(it), name = it, kind = it) }
 
-    fun isOwner(): Boolean = auth.currentUser?.uid != null && auth.currentUser?.uid == householdId
+    fun isOwner(): Boolean = householdRole == "owner"
+    fun hasActiveHousehold(): Boolean = !householdId.isNullOrBlank()
+    fun activeHouseholdId(): String = householdId.orEmpty()
 
     fun stopSync() {
         listeners.forEach { it.remove() }
         listeners = emptyList()
+        inviteInboxListener?.remove()
+        inviteInboxListener = null
         householdId = null
+        householdRole = ""
     }
 
     suspend fun signIn(email: String, password: String, invitation: InviteLink?, phone: String? = null): InviteLink? {
@@ -48,9 +55,28 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
             if (oldUid != user.uid) dao.clearHouseholdTables()
             return loadInvite(invitation)
         }
-        val profile = db.collection("users").document(user.uid).get().await()
+        val profileRef = db.collection("users").document(user.uid)
+        val profile = profileRef.get().await()
         val householdId = profile.getString("householdId").orEmpty()
         if (householdId.isBlank()) {
+            if (!user.isEmailVerified) {
+                user.sendEmailVerification().await()
+                error("Verify your email, then sign in again so Finora can securely check invitations for this address.")
+            }
+            val memberships = profileRef.collection("households").get().await().documents
+            var availableHouseholdId: String? = null
+            for (membership in memberships) {
+                if (db.collection("households").document(membership.id).collection("access").document(user.uid).get().await().exists()) {
+                    availableHouseholdId = membership.id
+                    break
+                }
+            }
+            if (availableHouseholdId != null) {
+                profileRef.update("householdId", availableHouseholdId).await()
+                connect(user)
+                val pending = findPendingInvite(user.email ?: email)
+                return pending
+            }
             val pending = findPendingInvite(user.email ?: email)
                 ?: error("No household is linked to this account and no pending Finora invite was found.")
             if (!user.isEmailVerified) {
@@ -68,7 +94,7 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
             return pending
         }
         connect(user)
-        return null
+        return if (user.isEmailVerified) findPendingInvite(user.email ?: email) else null
     }
 
     private suspend fun findPendingInvite(email: String): InviteLink? {
@@ -80,7 +106,7 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
             .get().await().documents
         val invite = matches.firstOrNull() ?: return null
         val householdId = invite.reference.parent.parent?.id ?: return null
-        return InviteLink(householdId, invite.id, invite.getString("name").orEmpty(), invite.getString("phone").orEmpty(), normalizedEmail, invite.getString("relation").orEmpty())
+        return InviteLink(householdId, invite.id, invite.getString("name").orEmpty(), invite.getString("phone").orEmpty(), normalizedEmail, invite.getString("relation").orEmpty(), invite.getString("householdName").orEmpty())
     }
 
     private suspend fun loadInvite(link: InviteLink): InviteLink {
@@ -90,8 +116,64 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
             inviteeName = snap.getString("name").orEmpty(),
             inviteePhone = snap.getString("phone").orEmpty(),
             invitedEmail = snap.getString("email").orEmpty(),
-            relation = snap.getString("relation").orEmpty()
+            relation = snap.getString("relation").orEmpty(),
+            householdName = snap.getString("householdName").orEmpty()
         )
+    }
+
+    fun watchPendingInvites(user: FirebaseUser, onChanged: (InviteLink?) -> Unit, onError: (String) -> Unit) {
+        inviteInboxListener?.remove()
+        val email = user.email?.trim()?.lowercase().orEmpty()
+        if (!user.isEmailVerified || email.isBlank()) { onChanged(null); return }
+        inviteInboxListener = db.collectionGroup("invites")
+            .whereEqualTo("email", email)
+            .whereEqualTo("status", "pending")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) { onError(error.localizedMessage ?: "Could not load the Finora invite inbox."); return@addSnapshotListener }
+                val activeHousehold = householdId
+                val doc = snapshot?.documents?.firstOrNull { it.reference.parent.parent?.id != activeHousehold }
+                val hid = doc?.reference?.parent?.parent?.id
+                onChanged(if (doc == null || hid == null) null else InviteLink(
+                    householdId = hid,
+                    inviteId = doc.id,
+                    inviteeName = doc.getString("name").orEmpty(),
+                    inviteePhone = doc.getString("phone").orEmpty(),
+                    invitedEmail = email,
+                    relation = doc.getString("relation").orEmpty(),
+                    householdName = doc.getString("householdName").orEmpty()
+                ))
+            }
+    }
+
+    suspend fun listHouseholds(user: FirebaseUser): List<HouseholdSummary> {
+        val docs = db.collection("users").document(user.uid).collection("households").get().await().documents
+        return docs.map { doc -> HouseholdSummary(
+            id = doc.id,
+            name = doc.getString("name")?.takeIf(String::isNotBlank) ?: "Household ${doc.id.takeLast(5)}",
+            role = doc.getString("role") ?: "member"
+        ) }.sortedBy { it.name.lowercase() }
+    }
+
+    suspend fun switchHousehold(user: FirebaseUser, targetHouseholdId: String) {
+        require(db.collection("users").document(user.uid).collection("households").document(targetHouseholdId).get().await().exists()) {
+            "This account is not a member of that household."
+        }
+        db.collection("users").document(user.uid).update("householdId", targetHouseholdId).await()
+        connect(user)
+    }
+
+    private suspend fun ensureHouseholdMembership(user: FirebaseUser, hid: String) {
+        val ref = db.collection("users").document(user.uid).collection("households").document(hid)
+        if (ref.get().await().exists()) return
+        val access = db.collection("households").document(hid).collection("access").document(user.uid).get().await()
+        require(access.exists()) { "This account has no access to its active household." }
+        val house = db.collection("households").document(hid).get().await()
+        ref.set(mapOf(
+            "householdId" to hid,
+            "name" to (house.getString("name") ?: "Household ${hid.takeLast(5)}"),
+            "role" to (access.getString("role") ?: "member"),
+            "joinedAt" to System.currentTimeMillis()
+        )).await()
     }
 
     suspend fun register(name: String, phone: String, email: String, password: String, invitation: InviteLink?) {
@@ -122,7 +204,8 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
     private suspend fun createHouseholdForOwner(user: FirebaseUser, name: String, phone: String, email: String) {
         val hid = user.uid
         val oldUid = prefs.getString("boundUid", null)
-        if (oldUid != null && oldUid != user.uid) {
+        val previousHouseholdId = prefs.getString("boundHousehold", null)
+        if ((oldUid != null && oldUid != user.uid) || (previousHouseholdId != null && previousHouseholdId != hid)) {
             dao.clearHouseholdTables()
             dao.addCategories((FinoraViewModelDefaults.income + FinoraViewModelDefaults.expenses).map { CategoryEntity(it.first, it.second) })
             dao.addMember(MemberEntity(name = name, relation = "Owner"))
@@ -130,10 +213,12 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
         }
         val userRef = db.collection("users").document(user.uid)
         val houseRef = db.collection("households").document(hid)
+        val householdName = "$name's household"
         db.runBatch { batch ->
             batch.set(userRef, mapOf("uid" to user.uid, "name" to name, "phone" to phone, "email" to email, "householdId" to hid, "createdAt" to System.currentTimeMillis()))
-            batch.set(houseRef, mapOf("ownerUid" to user.uid, "createdAt" to System.currentTimeMillis(), "name" to "$name's household"))
-            batch.set(houseRef.collection("access").document(user.uid), mapOf("uid" to user.uid, "role" to "owner", "email" to email))
+            batch.set(userRef.collection("households").document(hid), mapOf("householdId" to hid, "name" to householdName, "role" to "owner", "joinedAt" to System.currentTimeMillis()))
+            batch.set(houseRef, mapOf("ownerUid" to user.uid, "createdAt" to System.currentTimeMillis(), "name" to householdName))
+            batch.set(houseRef.collection("access").document(user.uid), mapOf("uid" to user.uid, "role" to "owner", "email" to email, "householdId" to hid))
         }.await()
         val currentMembers = dao.members().first()
         val owner = (currentMembers.firstOrNull() ?: MemberEntity(name = name)).copy(
@@ -141,21 +226,37 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
         )
         dao.upsertMembers(listOf(owner.copy(id = if (owner.id == 0L) newId() else owner.id)))
         householdId = hid
-        prefs.edit().putString("boundUid", user.uid).apply()
+        householdRole = "owner"
+        prefs.edit().putString("boundUid", user.uid).putString("boundHousehold", hid).apply()
         ensureDefaultAccounts(hid)
         uploadLocalSnapshot(hid)
         attachListeners(hid)
     }
 
     suspend fun connect(user: FirebaseUser) {
-        val profile = db.collection("users").document(user.uid).get().await()
-        val hid = profile.getString("householdId").orEmpty()
-        require(hid.isNotBlank()) { "No household is linked to this account. Open the household invite you received." }
+        val userRef = db.collection("users").document(user.uid)
+        val profile = userRef.get().await()
+        var hid = profile.getString("householdId").orEmpty()
+        if (hid.isBlank()) {
+            val memberships = userRef.collection("households").get().await().documents
+            for (membership in memberships) {
+                if (db.collection("households").document(membership.id).collection("access").document(user.uid).get().await().exists()) {
+                    hid = membership.id
+                    userRef.update("householdId", hid).await()
+                    break
+                }
+            }
+        }
+        require(hid.isNotBlank()) { "No household is linked to this account. Open the Finora invitations to join a household." }
         val oldUid = prefs.getString("boundUid", null)
+        val oldHouseholdId = prefs.getString("boundHousehold", null)
         stopSync()
-        if (oldUid != user.uid) dao.clearHouseholdTables()
-        prefs.edit().putString("boundUid", user.uid).apply()
+        if (oldUid != user.uid || oldHouseholdId != hid) dao.clearHouseholdTables()
+        prefs.edit().putString("boundUid", user.uid).putString("boundHousehold", hid).apply()
         householdId = hid
+        ensureHouseholdMembership(user, hid)
+        val access = db.collection("households").document(hid).collection("access").document(user.uid).get().await()
+        householdRole = access.getString("role") ?: "member"
         ensureDefaultAccounts(hid)
         attachListeners(hid)
     }
@@ -179,27 +280,46 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
         dao.upsertAccounts(additions)
     }
 
-    suspend fun createInvite(name: String, email: String, phone: String, relation: String): String {
+    suspend fun createInvite(name: String, email: String, phone: String, relation: String): Boolean {
         val hid = householdId ?: error("Sign in before inviting a family member.")
         require(name.isNotBlank() && email.isNotBlank() && phone.isNotBlank() && relation.isNotBlank()) { "Name, email, mobile number, and relation are required." }
         val memberId = newId()
-        val inviteRef = db.collection("households").document(hid).collection("invites").document()
+        val ownerUid = auth.currentUser?.uid ?: error("Sign in before inviting a family member.")
+        val recipient = email.trim().lowercase()
+        val householdRef = db.collection("households").document(hid)
+        val householdName = householdRef.get().await().getString("name") ?: "Finora household"
+        val inviteRef = householdRef.collection("invites").document()
+        val mailRef = db.collection("mail").document()
         val invite = mapOf(
-            "householdId" to hid, "memberId" to memberId, "name" to name.trim(), "email" to email.trim().lowercase(),
-            "phone" to phone.trim(), "relation" to relation.trim(), "status" to "pending", "createdBy" to auth.currentUser?.uid.orEmpty(),
+            "householdId" to hid, "householdName" to householdName, "memberId" to memberId, "name" to name.trim(), "email" to recipient,
+            "phone" to phone.trim(), "relation" to relation.trim(), "status" to "pending", "createdBy" to ownerUid,
             "createdAt" to System.currentTimeMillis()
         )
-        val member = MemberEntity(memberId, name.trim(), email = email.trim().lowercase(), phone = phone.trim(), relation = relation.trim(), status = "Invited", inviteId = inviteRef.id)
+        val mail = mapOf(
+            "to" to listOf(recipient),
+            "message" to mapOf(
+                "subject" to "You have a Finora family invitation",
+                "text" to "Hi ${name.trim()},\n\n${householdName} invited you to join their family in Finora as ${relation.trim()}. Open Finora and sign in with ${recipient}; the invitation will appear inside the app for you to review and accept.\n\nIf you do not have Finora yet, install the app and create an account with this email address."
+            ),
+            "householdId" to hid,
+            "inviteId" to inviteRef.id,
+            "createdBy" to ownerUid
+        )
+        val member = MemberEntity(memberId, name.trim(), email = recipient, phone = phone.trim(), relation = relation.trim(), status = "Invited", inviteId = inviteRef.id)
         db.runBatch { batch ->
             batch.set(inviteRef, invite)
-            batch.set(db.collection("households").document(hid).collection("members").document(memberId.toString()), member.toCloud())
+            batch.set(householdRef.collection("members").document(memberId.toString()), member.toCloud())
         }.await()
         dao.upsertMembers(listOf(member))
-        return Uri.Builder().scheme("finora").authority("invite").appendPath(hid).appendPath(inviteRef.id).build().toString()
+        return runCatching { mailRef.set(mail).await() }.isSuccess
     }
 
     suspend fun acceptInvitation(user: FirebaseUser, link: InviteLink, nameOverride: String?, phoneOverride: String?) {
-        require(user.isEmailVerified) { "Verify your email before accepting this family invite." }
+        user.reload().await()
+        if (!user.isEmailVerified) {
+            user.sendEmailVerification().await()
+            error("We sent an email verification link. Verify it, then reopen Finora to accept the invitation.")
+        }
         val inviteRef = db.collection("households").document(link.householdId).collection("invites").document(link.inviteId)
         val snap = inviteRef.get().await()
         require(snap.exists() && snap.getString("status") == "pending") { "This invite is invalid or has already been accepted." }
@@ -212,15 +332,22 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
         val memberRef = db.collection("households").document(hid).collection("members").document(memberId.toString())
         val profileRef = db.collection("users").document(user.uid)
         val accessRef = db.collection("households").document(hid).collection("access").document(user.uid)
+        require(!accessRef.get().await().exists()) { "This account already belongs to that household." }
+        val oldProfile = profileRef.get().await()
+        val oldHouseholdId = oldProfile.getString("householdId").orEmpty()
+        if (oldHouseholdId.isNotBlank() && oldHouseholdId != hid) ensureHouseholdMembership(user, oldHouseholdId)
         val acceptedName = nameOverride?.takeIf { it.isNotBlank() } ?: snap.getString("name").orEmpty()
         val acceptedPhone = phoneOverride?.takeIf { it.isNotBlank() } ?: snap.getString("phone").orEmpty()
+        val invitedHouseholdName = snap.getString("householdName") ?: "Household ${hid.takeLast(5)}"
         db.runBatch { batch ->
             batch.update(inviteRef, mapOf("status" to "accepted", "acceptedBy" to user.uid, "acceptedAt" to System.currentTimeMillis()))
             batch.set(profileRef, mapOf("uid" to user.uid, "name" to acceptedName, "phone" to acceptedPhone, "email" to invitedEmail, "householdId" to hid, "inviteId" to link.inviteId), com.google.firebase.firestore.SetOptions.merge())
+            batch.set(profileRef.collection("households").document(hid), mapOf("householdId" to hid, "name" to invitedHouseholdName, "role" to "member", "joinedAt" to System.currentTimeMillis()))
             batch.set(accessRef, mapOf("uid" to user.uid, "role" to "member", "email" to invitedEmail, "inviteId" to link.inviteId, "householdId" to hid))
             batch.update(memberRef, mapOf("status" to "Active", "authUid" to user.uid, "name" to acceptedName, "phone" to acceptedPhone, "email" to invitedEmail))
         }.await()
         householdId = hid
+        householdRole = "member"
     }
 
     suspend fun save(item: MemberEntity) = write("members", item.id, item.toCloud())
@@ -242,12 +369,15 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
     suspend fun deleteMember(item: MemberEntity) {
         val hid = householdId ?: return
         val house = db.collection("households").document(hid)
+        val removedUserRef = item.authUid.takeIf { it.isNotBlank() }?.let { db.collection("users").document(it) }
+        val shouldClearActiveHousehold = removedUserRef?.get()?.await()?.getString("householdId") == hid
         db.runBatch { batch ->
             batch.delete(house.collection("members").document(item.id.toString()))
             if (item.inviteId.isNotBlank()) batch.delete(house.collection("invites").document(item.inviteId))
-            if (item.authUid.isNotBlank()) {
+            if (removedUserRef != null) {
                 batch.delete(house.collection("access").document(item.authUid))
-                batch.update(db.collection("users").document(item.authUid), mapOf("householdId" to ""))
+                batch.delete(removedUserRef.collection("households").document(hid))
+                if (shouldClearActiveHousehold) batch.update(removedUserRef, mapOf("householdId" to ""))
             }
         }.await()
     }
@@ -343,7 +473,8 @@ data class InviteLink(
     val inviteeName: String = "",
     val inviteePhone: String = "",
     val invitedEmail: String = "",
-    val relation: String = ""
+    val relation: String = "",
+    val householdName: String = ""
 ) {
     companion object { fun parse(uri: Uri?): InviteLink? = uri?.takeIf { it.scheme == "finora" && it.host == "invite" }?.pathSegments?.takeIf { it.size == 2 }?.let { InviteLink(it[0], it[1]) } }
 }
