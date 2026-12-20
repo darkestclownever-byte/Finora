@@ -102,6 +102,12 @@ class FinoraViewModel(app: Application) : AndroidViewModel(app) {
         _authUser.value = cloud.auth.currentUser
         _pendingInvite.value = foundInvite
     }
+    fun signInWithGoogle(idToken: String) = authJob {
+        val foundInvite = cloud.signInWithGoogle(idToken, _pendingInvite.value)
+        _authUser.value = cloud.auth.currentUser
+        _pendingInvite.value = foundInvite
+    }
+    fun reportAuthError(message: String) { _message.value = message }
     fun register(name: String, phone: String, email: String, password: String) = authJob {
         cloud.register(name, phone, email, password, _pendingInvite.value)
         _authUser.value = cloud.auth.currentUser

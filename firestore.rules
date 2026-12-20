@@ -47,10 +47,15 @@ service cloud.firestore {
       allow list: if false;
       allow create: if signedIn() && request.auth.uid == uid
         && request.resource.data.uid == uid
-        && (request.resource.data.householdId == uid || request.resource.data.householdId == '');
+        && (request.resource.data.householdId == ''
+          || (request.resource.data.householdId == uid && request.auth.token.email_verified == true));
       allow update: if (signedIn() && request.auth.uid == uid
         && (request.resource.data.householdId == resource.data.householdId
           || inviteAccepted(request.resource.data.householdId, request.resource.data.inviteId)
+          || (resource.data.householdId == '' && resource.data.signupPending == 'owner'
+            && request.auth.token.email_verified == true
+            && request.resource.data.householdId == uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['householdId', 'createdAt', 'signupPending']))
           || (request.resource.data.householdId is string
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['householdId'])
             && exists(membershipPath(uid, request.resource.data.householdId)))))
@@ -92,6 +97,7 @@ service cloud.firestore {
 
     match /households/{householdId} {
       allow create: if signedIn() && request.auth.uid == householdId
+        && request.auth.token.email_verified == true
         && request.resource.data.ownerUid == request.auth.uid;
       allow get: if isMember(householdId);
       allow list: if false;
@@ -101,7 +107,7 @@ service cloud.firestore {
       match /access/{uid} {
         allow get: if isMember(householdId) || (signedIn() && request.auth.uid == uid);
         allow list: if isOwner(householdId);
-        allow create: if (signedIn() && request.auth.uid == uid && uid == householdId && request.resource.data.role == 'owner')
+        allow create: if (signedIn() && request.auth.uid == uid && uid == householdId && request.auth.token.email_verified == true && request.resource.data.role == 'owner')
           || (signedIn() && request.auth.uid == uid && request.resource.data.inviteId is string
             && inviteAccepted(householdId, request.resource.data.inviteId));
         allow update, delete: if isOwner(householdId);

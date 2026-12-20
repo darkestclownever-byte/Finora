@@ -33,7 +33,8 @@ internal fun AuthScreen(
     message: String,
     busy: Boolean,
     onLogin: (String, String, String) -> Unit,
-    onRegister: (String, String, String, String) -> Unit
+    onRegister: (String, String, String, String) -> Unit,
+    onGoogleSignIn: () -> Unit
 ) {
     var creating by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
@@ -81,6 +82,17 @@ internal fun AuthScreen(
                     else onLogin(email,password,phone)
                 },modifier=Modifier.fillMaxWidth().height(53.dp),enabled=!busy&&email.contains("@")&&password.length>=6&&(!creating||name.isNotBlank()&&phone.isNotBlank())&&(invite==null||phone.isNotBlank()),shape=RoundedCornerShape(16.dp),colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFC5A365),contentColor=Color(0xFF0C3028))) {
                     if(busy) CircularProgressIndicator(Modifier.size(20.dp),color=Color(0xFF0C3028),strokeWidth=2.dp) else Text(if(creating)"Create account" else if(invite!=null)"Sign in to review invite" else "Sign in",fontWeight=FontWeight.Bold)
+                }
+                if (creating) Text("We'll email a verification link. Your household setup completes after you verify.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .62f))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
+                    Text("OR", color = MaterialTheme.colorScheme.onSurface.copy(alpha = .55f), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
+                }
+                OutlinedButton(onClick = onGoogleSignIn, modifier = Modifier.fillMaxWidth().height(50.dp), enabled = !busy, shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFC5A365).copy(alpha = .55f))) {
+                    Text("G", color = Color(0xFF4285F4), fontSize = 19.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.SansSerif)
+                    Spacer(Modifier.width(10.dp))
+                    Text("Continue with Google", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
                 }
                 TextButton(onClick={creating=!creating},modifier=Modifier.align(Alignment.CenterHorizontally),enabled=!busy){Text(if(creating)"Already registered? Sign in" else "New to Finora? Create an account")}
             }

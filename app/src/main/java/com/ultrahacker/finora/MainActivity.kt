@@ -22,6 +22,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,7 +38,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.ultrahacker.finora.data.*
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -82,6 +88,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun FinoraApp(vm: FinoraViewModel) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val authScope = rememberCoroutineScope()
+    var googleBusy by remember { mutableStateOf(false) }
     val authUser by vm.authUser.collectAsStateWithLifecycle()
     val sessionReady by vm.sessionReady.collectAsStateWithLifecycle()
     val pendingInvite by vm.pendingInvite.collectAsStateWithLifecycle()
@@ -93,7 +101,36 @@ private fun FinoraApp(vm: FinoraViewModel) {
     if (authUser == null || !sessionReady) {
         MaterialTheme(colorScheme = FinoraLightColors) {
             Surface(Modifier.fillMaxSize(), color = CanvasBg) {
-                AuthScreen(pendingInvite, authMessage, authBusy, onLogin = vm::signIn, onRegister = vm::register)
+                AuthScreen(
+                    pendingInvite, authMessage, authBusy || googleBusy,
+                    onLogin = vm::signIn,
+                    onRegister = vm::register,
+                    onGoogleSignIn = {
+                        googleBusy = true
+                        authScope.launch {
+                            try {
+                                val googleOption = GetGoogleIdOption.Builder()
+                                    .setServerClientId(context.getString(R.string.default_web_client_id))
+                                    .setFilterByAuthorizedAccounts(false)
+                                    .setAutoSelectEnabled(false)
+                                    .build()
+                                val request = GetCredentialRequest.Builder()
+                                    .addCredentialOption(googleOption)
+                                    .build()
+                                val result = CredentialManager.create(context).getCredential(context, request)
+                                val credential = result.credential
+                                require(credential is CustomCredential && credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                                    "Google sign-in returned an unsupported credential."
+                                }
+                                vm.signInWithGoogle(GoogleIdTokenCredential.createFrom(credential.data).idToken)
+                            } catch (error: Exception) {
+                                vm.reportAuthError(error.localizedMessage ?: "Google sign-in could not be completed.")
+                            } finally {
+                                googleBusy = false
+                            }
+                        }
+                    }
+                )
                 if (pendingInvite != null && authUser != null) {
                     AcceptInviteDialog(member = null, invite = pendingInvite, onDismiss = { vm.clearPendingInvite(); vm.signOut() }, onAccept = vm::acceptInvite, busy = authBusy, message = authMessage)
                 }
