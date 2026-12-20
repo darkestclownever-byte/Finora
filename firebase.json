@@ -1,11 +1,6 @@
 {
   "firestore": {
-    "database": "ai-studio-android-promptfl-784d1c15-252b-4af0-9c97-94d14f96a053",
-    "location": "asia-east1",
-    "edition": "ENTERPRISE",
-    "dataAccessMode": "FIRESTORE_NATIVE",
     "rules": "firestore.rules",
     "indexes": "firestore.indexes.json"
-  },
-  "storage": { "rules": "storage.rules" }
+  }
 }

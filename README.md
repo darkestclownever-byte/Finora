@@ -1,6 +1,6 @@
 # Finora for Android
 
-Finora is a native Kotlin/Jetpack Compose family finance tracker. Firebase Authentication handles email/password accounts, Firestore stores the shared household records, and Room is the on-device/offline cache. No bank, UPI, SMS, contact, location, automatic transaction import, or receipt OCR integration is included.
+Finora is a native Kotlin/Jetpack Compose family finance tracker. Firebase Authentication handles email/password accounts, Firestore stores the shared household records, and Room is the on-device/offline cache. No bank, UPI, SMS, contact, location, or automatic transaction import is included. Receipt text can optionally be read on-device to suggest an amount and date; the selected image is never uploaded or saved.
 
 ## Project identity
 
@@ -13,8 +13,8 @@ Finora is a native Kotlin/Jetpack Compose family finance tracker. Firebase Authe
 ## Firebase setup
 
 1. `app/google-services.json` must be the Firebase Android client config for package `com.ultrahacker.finora`.
-2. In Firebase Console, enable **Email/Password** under Authentication. This build targets the Firestore Native database `ai-studio-android-promptfl-784d1c15-252b-4af0-9c97-94d14f96a053` in `asia-east1`; it uses the Enterprise edition and realtime updates. Scheduled backups are currently disabled.
-3. Publish `firestore.rules` in Firestore → Rules and `storage.rules` in Firebase Storage → Rules before using the app (or select your Firebase project with the Firebase CLI and run `firebase deploy --only firestore:rules,firestore:indexes,storage`). These rules scope finance documents/receipt uploads to signed-in household members and allow invitees to claim only matching pending invitations.
+2. In Firebase Console, enable **Email/Password** under Authentication and create the Standard Firestore **`(default)`** database.
+3. Publish `firestore.rules` in Firestore → Rules and the configured invite-query index (or run `firebase deploy --project finora-913377 --only firestore:rules,firestore:indexes`). The app targets the default database and does not use Firebase Storage, so a Storage billing-plan upgrade is not required.
 4. New users create a Firebase account and household. A member invite stores the required name, email, mobile number and relation. The invitee opens Finora and signs in with the invited email; Finora finds the pending invite and asks them to accept it before activating the profile. Email verification is required, while mobile is matched to the invite record but is not phone-OTP verified.
 5. Firestore listener snapshots populate Room; changes are written to Room and Firestore. A household's records are shared with authenticated members. The user's email/password is handled by Firebase Auth, not stored in Room.
 
