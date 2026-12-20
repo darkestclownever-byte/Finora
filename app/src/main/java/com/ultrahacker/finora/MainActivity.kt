@@ -238,11 +238,9 @@ private val chartColors = listOf(Color(0xFF625CE5), Color(0xFFFFA45B), Color(0xF
             Box(Modifier.width(145.dp)){SelectField("Sort",sort,listOf("Newest first","Oldest first"),{sort=it})}
         }
         if(shown.isEmpty()) Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){EmptyCard("Nothing found","Try another filter or add your first transaction.",Icons.Default.ReceiptLong)}
-        else LazyColumn(verticalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(top=10.dp,bottom=95.dp)){ items(shown,key={"tx${it.id}"}) { tx -> Row(verticalAlignment=Alignment.CenterVertically) { Box(Modifier.weight(1f)){TxRow(tx,accounts,members,onClick={if(tx.createdByUid==currentUid)onEdit(tx)})}; if(tx.createdByUid==currentUid)IconButton(onClick={onEdit.bind(tx)}) { Icon(Icons.Default.Edit,null,tint=Muted) }; if(canManage || tx.createdByUid==currentUid)IconButton(onClick={onDelete.bind(tx)}) { Icon(Icons.Default.DeleteOutline,null,tint=Red) } } } }
+        else LazyColumn(verticalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(top=10.dp,bottom=95.dp)){ items(shown,key={"tx${it.id}"}) { tx -> Row(verticalAlignment=Alignment.CenterVertically) { Box(Modifier.weight(1f)){TxRow(tx,accounts,members,onClick={if(tx.createdByUid==currentUid)onEdit(tx)})}; if(tx.createdByUid==currentUid)IconButton(onClick={onEdit(tx)}) { Icon(Icons.Default.Edit,null,tint=Muted) }; if(canManage || tx.createdByUid==currentUid)IconButton(onClick={onDelete(tx)}) { Icon(Icons.Default.DeleteOutline,null,tint=Red) } } } }
     }
 }
-private fun <T> ((T)->Unit).bind(value:T): ()->Unit = { this(value) }
-
 @Composable private fun BudgetsScreen(month:YearMonth,budgets:List<BudgetEntity>,txs:List<TransactionEntity>,members:List<MemberEntity>,canManage:Boolean,onAdd:()->Unit,onDelete:(BudgetEntity)->Unit,hindi:Boolean){
     val active=budgets.filter{it.month==month.toString()}
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
