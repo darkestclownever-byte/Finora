@@ -117,8 +117,11 @@ service cloud.firestore {
             && request.resource.data.createdByUid == request.auth.uid
             && belongsToCurrentUser(householdId, request.resource.data.payerMemberId))
         );
-        allow delete: if isOwner(householdId)
-          && collection in ['accounts', 'transactions', 'budgets', 'reminders', 'categories'];
+        allow delete: if (isOwner(householdId)
+            && collection in ['accounts', 'transactions', 'budgets', 'reminders', 'categories'])
+          || (collection == 'transactions' && isMember(householdId)
+            && resource.data.createdByUid == request.auth.uid
+            && belongsToCurrentUser(householdId, resource.data.payerMemberId));
       }
     }
   }

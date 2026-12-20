@@ -119,7 +119,15 @@ class FinoraViewModel(app: Application) : AndroidViewModel(app) {
         if (owned.id == 0L) { val created = owned.copy(id = newId()); dao.addTransaction(created); cloud.save(created) }
         else { dao.updateTransaction(owned); cloud.save(owned) }
     } }
-    fun deleteTransaction(item: TransactionEntity) = viewModelScope.launch { dataJob { dao.deleteTransaction(item); cloud.delete("transactions", item.id) } }
+    fun deleteTransaction(item: TransactionEntity) = viewModelScope.launch { dataJob {
+        val uid = cloud.auth.currentUser?.uid ?: error("Sign in before deleting a transaction.")
+        if (!cloud.isOwner()) {
+            val memberId = dao.members().first().firstOrNull { it.authUid == uid }?.id
+            if (item.createdByUid != uid || item.payerMemberId != memberId) error("You can delete only transactions you entered for yourself.")
+        }
+        cloud.delete("transactions", item.id)
+        dao.deleteTransaction(item)
+    } }
     fun updateMember(member: MemberEntity, name: String) = viewModelScope.launch { dataJob { val updated = member.copy(name = name.trim()); dao.updateMember(updated); cloud.save(updated) } }
     fun deleteMember(item: MemberEntity) = viewModelScope.launch { dataJob { cloud.deleteMember(item); dao.deleteMember(item) } }
     fun addAccount(name: String, kind: String, opening: Double) = viewModelScope.launch { dataJob {
