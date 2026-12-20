@@ -15,8 +15,9 @@ Finora is a native Kotlin/Jetpack Compose family finance tracker. Firebase Authe
 1. `app/google-services.json` must be the Firebase Android client config for package `com.ultrahacker.finora`.
 2. In Firebase Console, enable **Email/Password** under Authentication and create the Standard Firestore **`(default)`** database.
 3. Publish `firestore.rules` in Firestore → Rules and the configured invite-query index (or run `firebase deploy --project finora-913377 --only firestore:rules,firestore:indexes`). The app targets the default database and does not use Firebase Storage, so a Storage billing-plan upgrade is not required.
-4. New users create a Firebase account and household. A member invite stores the required name, email, mobile number and relation. The invitee opens Finora and signs in with the invited email; Finora finds the pending invite and asks them to accept it before activating the profile. Email verification is required, while mobile is matched to the invite record but is not phone-OTP verified.
-5. Firestore listener snapshots populate Room; changes are written to Room and Firestore. A household's records are shared with authenticated members. The user's email/password is handled by Firebase Auth, not stored in Room.
+4. For invite email delivery, install Firebase's Trigger Email extension and configure an SMTP provider in the extension settings. It watches the `mail` collection written by Finora. This server-side extension requires the Blaze plan and may incur Google Cloud/email provider charges; without it, invites still appear in Finora but no invite email is sent. Never put SMTP credentials in the Android app.
+5. New users create a Firebase account and household. A member invite stores the required name, email, mobile number and relation. The invitee signs in with the invited email and accepts in Finora. Email verification is required; mobile is matched to the invite record but is not phone-OTP verified. Existing users can accept invites too; each joined household is retained and can be switched in Settings.
+6. Firestore listener snapshots populate Room; changes are written to Room and Firestore. Household records are shared with authenticated members. The user's email/password is handled by Firebase Auth, not stored in Room.
 
 ## Build and Firebase App Distribution
 

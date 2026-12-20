@@ -47,3 +47,5 @@ data class ReminderEntity(@PrimaryKey(autoGenerate = true) val id: Long = 0, val
 
 @Entity(tableName = "categories")
 data class CategoryEntity(@PrimaryKey val name: String, val type: String)
+
+data class HouseholdSummary(val id: String, val name: String, val role: String)

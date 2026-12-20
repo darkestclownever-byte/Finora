@@ -24,16 +24,20 @@ service cloud.firestore {
     function userPath(uid) {
       return /databases/$(database)/documents/users/$(uid);
     }
+    function membershipPath(uid, householdId) {
+      return /databases/$(database)/documents/users/$(uid)/households/$(householdId);
+    }
     function inviteAccepted(householdId, inviteId) {
       let inv = getAfter(invitePath(householdId, inviteId));
       let profile = get(userPath(request.auth.uid));
-      return signedIn() && profile.data.householdId == '' && request.auth.token.email_verified == true && inv.data.status == 'accepted'
+      return signedIn() && profile.data.uid == request.auth.uid && request.auth.token.email_verified == true && inv.data.status == 'accepted'
         && inv.data.acceptedBy == request.auth.uid
         && inv.data.email.lower() == request.auth.token.email.lower();
     }
 
     match /{anyPath=**}/invites/{inviteId} {
       allow get, list: if signedIn()
+        && request.auth.token.email_verified == true
         && resource.data.email == request.auth.token.email.lower()
         && resource.data.status == 'pending';
     }
@@ -46,11 +50,44 @@ service cloud.firestore {
         && (request.resource.data.householdId == uid || request.resource.data.householdId == '');
       allow update: if (signedIn() && request.auth.uid == uid
         && (request.resource.data.householdId == resource.data.householdId
-          || inviteAccepted(request.resource.data.householdId, request.resource.data.inviteId)))
+          || inviteAccepted(request.resource.data.householdId, request.resource.data.inviteId)
+          || (request.resource.data.householdId is string
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['householdId'])
+            && exists(membershipPath(uid, request.resource.data.householdId)))))
         || (resource.data.householdId is string && resource.data.householdId != ''
           && isOwner(resource.data.householdId) && request.resource.data.householdId == ''
           && request.resource.data.uid == uid);
       allow delete: if false;
+    }
+
+    match /users/{uid}/households/{householdId} {
+      allow get, list: if signedIn() && request.auth.uid == uid;
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.householdId == householdId
+        && ((exists(accessPath(householdId, uid))
+              && request.resource.data.role == get(accessPath(householdId, uid)).data.role)
+          || (existsAfter(accessPath(householdId, uid))
+              && request.resource.data.role == getAfter(accessPath(householdId, uid)).data.role));
+      allow update: if false;
+      allow delete: if isOwner(householdId);
+    }
+
+    match /mail/{mailId} {
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['to', 'message', 'householdId', 'inviteId', 'createdBy'])
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.householdId is string
+        && request.resource.data.inviteId is string
+        && isOwner(request.resource.data.householdId)
+        && request.resource.data.to is list
+        && request.resource.data.to.size() == 1
+        && request.resource.data.to[0] == get(invitePath(request.resource.data.householdId, request.resource.data.inviteId)).data.email
+        && get(invitePath(request.resource.data.householdId, request.resource.data.inviteId)).data.status == 'pending'
+        && get(invitePath(request.resource.data.householdId, request.resource.data.inviteId)).data.createdBy == request.auth.uid
+        && request.resource.data.message is map
+        && request.resource.data.message.subject is string
+        && request.resource.data.message.text is string;
+      allow read, update, delete: if false;
     }
 
     match /households/{householdId} {
@@ -75,7 +112,8 @@ service cloud.firestore {
           && request.resource.data.householdId == householdId && request.resource.data.status == 'pending'
           && request.resource.data.name is string && request.resource.data.email is string
           && request.resource.data.phone is string && request.resource.data.relation is string;
-        allow get: if isMember(householdId) || (signedIn() && resource.data.email.lower() == request.auth.token.email.lower());
+        allow get: if isMember(householdId) || (signedIn() && request.auth.token.email_verified == true
+          && resource.data.email.lower() == request.auth.token.email.lower());
         allow list: if isMember(householdId);
         allow update: if isOwner(householdId)
           || (signedIn() && request.auth.token.email_verified == true && resource.data.status == 'pending'

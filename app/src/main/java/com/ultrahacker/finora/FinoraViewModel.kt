@@ -30,6 +30,10 @@ class FinoraViewModel(app: Application) : AndroidViewModel(app) {
     val sessionReady = _sessionReady.asStateFlow()
     private val _isOwner = MutableStateFlow(false)
     val isOwner = _isOwner.asStateFlow()
+    private val _households = MutableStateFlow<List<HouseholdSummary>>(emptyList())
+    val households = _households.asStateFlow()
+    private val _activeHouseholdId = MutableStateFlow("")
+    val activeHouseholdId = _activeHouseholdId.asStateFlow()
     private val _pendingInvite = MutableStateFlow<InviteLink?>(null)
     val pendingInvite = _pendingInvite.asStateFlow()
     private val _message = MutableStateFlow("")
@@ -46,14 +50,51 @@ class FinoraViewModel(app: Application) : AndroidViewModel(app) {
             if (dao.accounts().first().isEmpty()) dao.addAccount(AccountEntity(name = "Cash", kind = "Cash"))
             _ready.value = true
             cloud.auth.currentUser?.let { user ->
-                runCatching { cloud.connect(user) }.onSuccess { _authUser.value = user; _sessionReady.value = true; _isOwner.value = cloud.isOwner() }
-                    .onFailure { cloud.auth.signOut(); _message.value = it.localizedMessage ?: "Cloud connection failed." }
+                try {
+                    cloud.connect(user)
+                    _authUser.value = user
+                    _sessionReady.value = true
+                    _isOwner.value = cloud.isOwner()
+                    refreshHouseholds(user)
+                    watchPendingInvites(user)
+                } catch (e: Exception) {
+                    cloud.auth.signOut()
+                    _message.value = e.localizedMessage ?: "Cloud connection failed."
+                }
             }
         }
     }
 
     fun setPendingInvite(link: InviteLink?) { if (link != null) _pendingInvite.value = link }
     fun clearPendingInvite() { _pendingInvite.value = null }
+
+    private suspend fun refreshHouseholds(user: FirebaseUser) {
+        _households.value = cloud.listHouseholds(user)
+        _activeHouseholdId.value = cloud.activeHouseholdId()
+    }
+
+    private fun watchPendingInvites(user: FirebaseUser) {
+        cloud.watchPendingInvites(
+            user,
+            onChanged = { invite -> _pendingInvite.value = invite },
+            onError = { error -> _message.value = "Invite inbox: $error" }
+        )
+    }
+
+    fun switchHousehold(householdId: String) = viewModelScope.launch {
+        _busy.value = true
+        _message.value = ""
+        try {
+            val user = cloud.auth.currentUser ?: error("Sign in to switch households.")
+            cloud.switchHousehold(user, householdId)
+            refreshHouseholds(user)
+            watchPendingInvites(user)
+            _isOwner.value = cloud.isOwner()
+            _message.value = "Household changed. Your other household data is still saved."
+        } catch (e: Exception) {
+            _message.value = e.localizedMessage ?: "Could not switch households."
+        } finally { _busy.value = false }
+    }
 
     fun signIn(email: String, password: String, phone: String = "") = authJob {
         val invite = _pendingInvite.value
@@ -66,7 +107,7 @@ class FinoraViewModel(app: Application) : AndroidViewModel(app) {
         _authUser.value = cloud.auth.currentUser
         _pendingInvite.value = null
     }
-    fun signOut() { cloud.stopSync(); cloud.auth.signOut(); _authUser.value = null; _sessionReady.value = false; _isOwner.value = false }
+    fun signOut() { cloud.stopSync(); cloud.auth.signOut(); _authUser.value = null; _sessionReady.value = false; _isOwner.value = false; _households.value = emptyList(); _activeHouseholdId.value = ""; _pendingInvite.value = null }
 
     fun acceptInvite(name: String, phone: String) = viewModelScope.launch {
         _busy.value = true; _message.value = ""
@@ -75,6 +116,8 @@ class FinoraViewModel(app: Application) : AndroidViewModel(app) {
             val link = _pendingInvite.value ?: error("Invite link is missing.")
             cloud.acceptInvitation(user, link, name, phone)
             cloud.connect(user)
+            refreshHouseholds(user)
+            watchPendingInvites(user)
             _isOwner.value = cloud.isOwner()
             _sessionReady.value = true
             _pendingInvite.value = null
@@ -84,7 +127,11 @@ class FinoraViewModel(app: Application) : AndroidViewModel(app) {
 
     fun createInvite(name: String, email: String, phone: String, relation: String, onCreated: () -> Unit) = viewModelScope.launch {
         runCatching { cloud.createInvite(name, email, phone, relation) }
-            .onSuccess { onCreated(); _message.value = "Invitation is in Finora. It will appear in the invitee's app when they sign in with the invited email." }
+            .onSuccess { emailQueued ->
+                onCreated()
+                _message.value = if (emailQueued) "Invite saved in Finora; an email was queued. Actual delivery requires the Firebase Trigger Email extension and SMTP configuration."
+                    else "Invite saved in Finora, but its email could not be queued. Check the deployed Firestore mail rules and email extension setup."
+            }
             .onFailure { _message.value = it.message ?: "Could not create invite." }
     }
 
@@ -92,9 +139,14 @@ class FinoraViewModel(app: Application) : AndroidViewModel(app) {
         _busy.value = true; _message.value = ""
         try {
             block()
-            _authUser.value = cloud.auth.currentUser
-            _sessionReady.value = cloud.auth.currentUser != null && _pendingInvite.value == null
+            val user = cloud.auth.currentUser
+            _authUser.value = user
             _isOwner.value = cloud.isOwner()
+            if (user != null && cloud.hasActiveHousehold()) {
+                refreshHouseholds(user)
+                watchPendingInvites(user)
+            }
+            _sessionReady.value = user != null && (cloud.hasActiveHousehold() || _pendingInvite.value == null)
         } catch (e: Exception) {
             cloud.stopSync()
             cloud.auth.signOut()
