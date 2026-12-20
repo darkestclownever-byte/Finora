@@ -7,6 +7,7 @@ import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -74,8 +75,7 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
             if (availableHouseholdId != null) {
                 profileRef.update("householdId", availableHouseholdId).await()
                 connect(user)
-                val pending = findPendingInvite(user.email ?: email)
-                return pending
+                return bestEffort { findPendingInvite(user.email ?: email) }
             }
             val pending = findPendingInvite(user.email ?: email)
                 ?: error("No household is linked to this account and no pending Finora invite was found.")
@@ -94,7 +94,7 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
             return pending
         }
         connect(user)
-        return if (user.isEmailVerified) findPendingInvite(user.email ?: email) else null
+        return if (user.isEmailVerified) bestEffort { findPendingInvite(user.email ?: email) } else null
     }
 
     private suspend fun findPendingInvite(email: String): InviteLink? {
@@ -146,12 +146,24 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
     }
 
     suspend fun listHouseholds(user: FirebaseUser): List<HouseholdSummary> {
-        val docs = db.collection("users").document(user.uid).collection("households").get().await().documents
-        return docs.map { doc -> HouseholdSummary(
+        val docs = bestEffort {
+            db.collection("users").document(user.uid).collection("households").get().await().documents
+        }.orEmpty()
+        val summaries = docs.map { doc -> HouseholdSummary(
             id = doc.id,
             name = doc.getString("name")?.takeIf(String::isNotBlank) ?: "Household ${doc.id.takeLast(5)}",
             role = doc.getString("role") ?: "member"
-        ) }.sortedBy { it.name.lowercase() }
+        ) }.toMutableList()
+        val activeId = householdId.orEmpty()
+        if (activeId.isNotBlank() && summaries.none { it.id == activeId }) {
+            val house = db.collection("households").document(activeId).get().await()
+            summaries += HouseholdSummary(
+                id = activeId,
+                name = house.getString("name")?.takeIf(String::isNotBlank) ?: "Household ${activeId.takeLast(5)}",
+                role = householdRole.ifBlank { "member" }
+            )
+        }
+        return summaries.sortedBy { it.name.lowercase() }
     }
 
     suspend fun switchHousehold(user: FirebaseUser, targetHouseholdId: String) {
@@ -254,7 +266,9 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
         if (oldUid != user.uid || oldHouseholdId != hid) dao.clearHouseholdTables()
         prefs.edit().putString("boundUid", user.uid).putString("boundHousehold", hid).apply()
         householdId = hid
-        ensureHouseholdMembership(user, hid)
+        // Membership-index backfill enables switching, but must not prevent a legacy
+        // single-household account from signing in before rules/indexes are deployed.
+        bestEffort { ensureHouseholdMembership(user, hid) }
         val access = db.collection("households").document(hid).collection("access").document(user.uid).get().await()
         householdRole = access.getString("role") ?: "member"
         ensureDefaultAccounts(hid)
@@ -427,6 +441,14 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
             house.collection("reminders").addSnapshotListener { snap, _ -> if (snap != null) scope.launch { dao.replaceReminders(snap.documents.map { it.toReminder() }) } },
             house.collection("categories").addSnapshotListener { snap, _ -> if (snap != null) scope.launch { dao.replaceCategories(snap.documents.map { it.toCategory() }) } }
         )
+    }
+
+    private suspend fun <T> bestEffort(block: suspend () -> T): T? = try {
+        block()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
     }
 
     suspend fun bootstrapExistingAccount(user: FirebaseUser, name: String, phone: String) {
