@@ -1,6 +1,6 @@
 # Finora for Android
 
-Finora is a native Kotlin/Jetpack Compose family finance tracker. Firebase Authentication handles email/password accounts, Firestore stores the shared household records, and Room is the on-device/offline cache. No bank, UPI, SMS, contact, location, automatic transaction import, or receipt OCR integration is included.
+Finora is a native Kotlin/Jetpack Compose family finance tracker. Firebase Authentication handles email/password accounts, Firestore stores the shared household records, and Room is the on-device/offline cache. No bank, UPI, SMS, contact, location, or automatic transaction import is included. Receipt text can optionally be read on-device to suggest an amount and date; the selected image is never uploaded or saved.
 
 ## Project identity
 
