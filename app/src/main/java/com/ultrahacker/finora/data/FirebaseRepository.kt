@@ -44,13 +44,15 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
 
     suspend fun signIn(email: String, password: String, invitation: InviteLink?, phone: String? = null): InviteLink? {
         val user = auth.signInWithEmailAndPassword(email.trim(), password).await().user ?: error("Login failed")
+        user.reload().await()
+        if (!user.isEmailVerified) {
+            user.sendEmailVerification().await()
+            auth.signOut()
+            error("We sent a verification link to your email. Verify it, then sign in again to finish setting up Finora.")
+        }
         if (invitation != null) {
-            if (!user.isEmailVerified) {
-                user.sendEmailVerification().await()
-                error("We sent a verification email. Verify it, then sign in again to accept the invite in Finora.")
-            }
             val profileRef = db.collection("users").document(user.uid)
-            if (!profileRef.get().await().exists()) profileRef.set(mapOf("uid" to user.uid, "name" to user.displayName.orEmpty(), "email" to email.trim().lowercase(), "phone" to phone.orEmpty(), "householdId" to "")).await()
+            if (!profileRef.get().await().exists()) profileRef.set(mapOf("uid" to user.uid, "name" to user.displayName.orEmpty(), "email" to email.trim().lowercase(), "phone" to phone.orEmpty(), "householdId" to "", "signupPending" to "invite")).await()
             stopSync()
             val oldUid = prefs.getString("boundUid", null)
             if (oldUid != user.uid) dao.clearHouseholdTables()
@@ -60,10 +62,6 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
         val profile = profileRef.get().await()
         val householdId = profile.getString("householdId").orEmpty()
         if (householdId.isBlank()) {
-            if (!user.isEmailVerified) {
-                user.sendEmailVerification().await()
-                error("Verify your email, then sign in again so Finora can securely check invitations for this address.")
-            }
             val memberships = profileRef.collection("households").get().await().documents
             var availableHouseholdId: String? = null
             for (membership in memberships) {
@@ -78,23 +76,86 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
                 return bestEffort { findPendingInvite(user.email ?: email) }
             }
             val pending = findPendingInvite(user.email ?: email)
-                ?: error("No household is linked to this account and no pending Finora invite was found.")
-            if (!user.isEmailVerified) {
-                user.sendEmailVerification().await()
-                error("We sent a verification email. Verify it, then sign in again to accept the invite in Finora.")
-            }
-            if (!profile.exists()) {
-                db.collection("users").document(user.uid).set(mapOf(
-                    "uid" to user.uid, "name" to user.displayName.orEmpty(), "email" to (user.email ?: email).trim().lowercase(), "phone" to phone.orEmpty(), "householdId" to ""
+            if (pending != null) {
+                if (!profile.exists()) profileRef.set(mapOf(
+                    "uid" to user.uid, "name" to user.displayName.orEmpty(), "email" to (user.email ?: email).trim().lowercase(),
+                    "phone" to phone.orEmpty(), "householdId" to "", "signupPending" to "invite"
                 )).await()
+                stopSync()
+                val oldUid = prefs.getString("boundUid", null)
+                if (oldUid != user.uid) dao.clearHouseholdTables()
+                return pending
             }
+            if (!profile.exists() || profile.getString("signupPending") == "owner") {
+                val ownerName = profile.getString("name")?.takeIf { it.isNotBlank() } ?: user.displayName?.takeIf { it.isNotBlank() } ?: "Finora member"
+                val ownerPhone = profile.getString("phone").orEmpty().ifBlank { phone.orEmpty() }
+                createHouseholdForOwner(user, ownerName, ownerPhone, (user.email ?: email).trim().lowercase())
+                return null
+            }
+            error("No household is linked to this account and no pending Finora invite was found.")
+        }
+        connect(user)
+        return if (user.isEmailVerified) bestEffort { findPendingInvite(user.email ?: email) } else null
+    }
+
+    suspend fun signInWithGoogle(idToken: String, invitation: InviteLink?): InviteLink? {
+        val credential = com.google.firebase.auth.GoogleAuthProvider.getCredential(idToken, null)
+        val user = auth.signInWithCredential(credential).await().user ?: error("Google sign-in did not return an account.")
+        user.reload().await()
+        require(user.isEmailVerified) { "Google did not confirm this email address. Try a different Google account." }
+        val email = user.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+            ?: error("Your Google account does not have an email address.")
+        val profileRef = db.collection("users").document(user.uid)
+
+        if (invitation != null) {
+            if (!profileRef.get().await().exists()) profileRef.set(mapOf(
+                "uid" to user.uid, "name" to user.displayName.orEmpty(), "email" to email,
+                "phone" to "", "householdId" to "", "signupPending" to "invite"
+            )).await()
+            stopSync()
+            val oldUid = prefs.getString("boundUid", null)
+            if (oldUid != user.uid) dao.clearHouseholdTables()
+            return loadInvite(invitation)
+        }
+
+        val profile = profileRef.get().await()
+        val activeHouseholdId = profile.getString("householdId").orEmpty()
+        if (activeHouseholdId.isNotBlank()) {
+            connect(user)
+            return bestEffort { findPendingInvite(email) }
+        }
+
+        val memberships = profileRef.collection("households").get().await().documents
+        for (membership in memberships) {
+            val access = db.collection("households").document(membership.id).collection("access").document(user.uid).get().await()
+            if (access.exists()) {
+                profileRef.update("householdId", membership.id).await()
+                connect(user)
+                return bestEffort { findPendingInvite(email) }
+            }
+        }
+
+        val pending = findPendingInvite(email)
+        if (pending != null) {
+            if (!profile.exists()) profileRef.set(mapOf(
+                "uid" to user.uid, "name" to user.displayName.orEmpty(), "email" to email,
+                "phone" to "", "householdId" to "", "signupPending" to "invite"
+            )).await()
             stopSync()
             val oldUid = prefs.getString("boundUid", null)
             if (oldUid != user.uid) dao.clearHouseholdTables()
             return pending
         }
-        connect(user)
-        return if (user.isEmailVerified) bestEffort { findPendingInvite(user.email ?: email) } else null
+
+        require(profile.getString("signupPending") != "invite") {
+            "No pending Finora invitation was found for this Google account. Ask the household owner to resend the invite."
+        }
+        val name = profile.getString("name")?.takeIf { it.isNotBlank() }
+            ?: user.displayName?.takeIf { it.isNotBlank() }
+            ?: email.substringBefore('@')
+        val phone = profile.getString("phone").orEmpty()
+        createHouseholdForOwner(user, name, phone, email)
+        return null
     }
 
     private suspend fun findPendingInvite(email: String): InviteLink? {
@@ -192,25 +253,17 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
         require(name.isNotBlank() && phone.isNotBlank() && email.isNotBlank()) { "Name, mobile, and email are required." }
         val user = auth.createUserWithEmailAndPassword(email.trim(), password).await().user ?: error("Registration failed")
         val normalizedEmail = email.trim().lowercase()
-        if (invitation != null) {
-            db.collection("users").document(user.uid).set(mapOf(
-                "uid" to user.uid, "name" to name.trim(), "email" to normalizedEmail, "phone" to phone.trim(), "householdId" to ""
-            )).await()
-            user.sendEmailVerification().await()
-            auth.signOut()
-            error("We sent a verification email. Verify it, then reopen the invite and sign in to accept.")
-        } else {
-            val pendingInvite = findPendingInvite(normalizedEmail)
-            if (pendingInvite != null) {
-                db.collection("users").document(user.uid).set(mapOf(
-                    "uid" to user.uid, "name" to name.trim(), "email" to normalizedEmail, "phone" to phone.trim(), "householdId" to ""
-                )).await()
-                user.sendEmailVerification().await()
-                auth.signOut()
-                error("A Finora invite is waiting in the app. Verify this email, then sign in to accept it from your invitations.")
-            }
-            createHouseholdForOwner(user, name.trim(), phone.trim(), normalizedEmail)
-        }
+        db.collection("users").document(user.uid).set(mapOf(
+            "uid" to user.uid,
+            "name" to name.trim(),
+            "email" to normalizedEmail,
+            "phone" to phone.trim(),
+            "householdId" to "",
+            "signupPending" to if (invitation != null) "invite" else "owner"
+        )).await()
+        user.sendEmailVerification().await()
+        auth.signOut()
+        error("Verification link sent to $normalizedEmail. Open it, then sign in again; Finora will complete your account setup only after verification.")
     }
 
     private suspend fun createHouseholdForOwner(user: FirebaseUser, name: String, phone: String, email: String) {
@@ -227,7 +280,7 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
         val houseRef = db.collection("households").document(hid)
         val householdName = "$name's household"
         db.runBatch { batch ->
-            batch.set(userRef, mapOf("uid" to user.uid, "name" to name, "phone" to phone, "email" to email, "householdId" to hid, "createdAt" to System.currentTimeMillis()))
+            batch.set(userRef, mapOf("uid" to user.uid, "name" to name, "phone" to phone, "email" to email, "householdId" to hid, "createdAt" to System.currentTimeMillis(), "signupPending" to "complete"), com.google.firebase.firestore.SetOptions.merge())
             batch.set(userRef.collection("households").document(hid), mapOf("householdId" to hid, "name" to householdName, "role" to "owner", "joinedAt" to System.currentTimeMillis()))
             batch.set(houseRef, mapOf("ownerUid" to user.uid, "createdAt" to System.currentTimeMillis(), "name" to householdName))
             batch.set(houseRef.collection("access").document(user.uid), mapOf("uid" to user.uid, "role" to "owner", "email" to email, "householdId" to hid))
@@ -355,7 +408,7 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
         val invitedHouseholdName = snap.getString("householdName") ?: "Household ${hid.takeLast(5)}"
         db.runBatch { batch ->
             batch.update(inviteRef, mapOf("status" to "accepted", "acceptedBy" to user.uid, "acceptedAt" to System.currentTimeMillis()))
-            batch.set(profileRef, mapOf("uid" to user.uid, "name" to acceptedName, "phone" to acceptedPhone, "email" to invitedEmail, "householdId" to hid, "inviteId" to link.inviteId), com.google.firebase.firestore.SetOptions.merge())
+            batch.set(profileRef, mapOf("uid" to user.uid, "name" to acceptedName, "phone" to acceptedPhone, "email" to invitedEmail, "householdId" to hid, "inviteId" to link.inviteId, "signupPending" to "complete"), com.google.firebase.firestore.SetOptions.merge())
             batch.set(profileRef.collection("households").document(hid), mapOf("householdId" to hid, "name" to invitedHouseholdName, "role" to "member", "joinedAt" to System.currentTimeMillis()))
             batch.set(accessRef, mapOf("uid" to user.uid, "role" to "member", "email" to invitedEmail, "inviteId" to link.inviteId, "householdId" to hid))
             batch.update(memberRef, mapOf("status" to "Active", "authUid" to user.uid, "name" to acceptedName, "phone" to acceptedPhone, "email" to invitedEmail))
