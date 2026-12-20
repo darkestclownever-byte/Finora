@@ -139,7 +139,7 @@ private fun extractReceiptFields(text: String): Pair<String?, String?> {
             .flatMap { amountsIn(it).asSequence() }
             .lastOrNull()
         ?: lines.asSequence()
-            .filterNot { line -> Regex("(?i)date|time|invoice|receipt|gst|phone|mobile|\b\d{10}\b").containsMatchIn(line) }
+            .filterNot { line -> Regex("""(?i)date|time|invoice|receipt|gst|phone|mobile|\b\d{10}\b""").containsMatchIn(line) }
             .flatMap { amountsIn(it).asSequence() }
             .lastOrNull()
     val datePatterns = listOf(
