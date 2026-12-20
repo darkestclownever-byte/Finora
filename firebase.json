@@ -6,6 +6,5 @@
     "dataAccessMode": "FIRESTORE_NATIVE",
     "rules": "firestore.rules",
     "indexes": "firestore.indexes.json"
-  },
-  "storage": { "rules": "storage.rules" }
+  }
 }

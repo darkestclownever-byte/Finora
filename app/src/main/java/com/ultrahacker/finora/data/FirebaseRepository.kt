@@ -7,7 +7,6 @@ import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
-import com.google.firebase.storage.FirebaseStorage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -22,7 +21,6 @@ private const val FIRESTORE_DATABASE_ID = "ai-studio-android-promptfl-784d1c15-2
 class FirebaseRepository(context: Context, private val dao: FinoraDao) {
     val auth: FirebaseAuth = FirebaseAuth.getInstance()
     private val db: FirebaseFirestore = FirebaseFirestore.getInstance(FIRESTORE_DATABASE_ID)
-    private val storage: FirebaseStorage = FirebaseStorage.getInstance()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val prefs = context.applicationContext.getSharedPreferences("finora_cloud", Context.MODE_PRIVATE)
     @Volatile private var householdId: String? = null
@@ -230,15 +228,9 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
     suspend fun save(item: AccountEntity) = write("accounts", item.id, item.toCloud())
     suspend fun save(item: TransactionEntity) {
         val hid = householdId ?: return
-        var saved = item
-        if (item.receiptUri.startsWith("content://")) {
-            val owner = auth.currentUser?.uid ?: error("Sign in to upload a receipt.")
-            val receiptName = "${item.id}_${UUID.randomUUID()}"
-            val ref = storage.reference.child("households/$hid/receipts/$owner/$receiptName")
-            ref.putFile(Uri.parse(item.receiptUri)).await()
-            saved = item.copy(receiptUri = ref.downloadUrl.await().toString())
-            dao.updateTransaction(saved)
-        }
+        // Old local builds could store a device-only content URI. Never sync a private local path.
+        val saved = if (item.receiptUri.startsWith("content://")) item.copy(receiptUri = "") else item
+        if (saved != item) dao.updateTransaction(saved)
         db.collection("households").document(hid).collection("transactions").document(saved.id.toString()).set(saved.toCloud()).await()
     }
     suspend fun save(item: BudgetEntity) = write("budgets", item.id, item.toCloud())
