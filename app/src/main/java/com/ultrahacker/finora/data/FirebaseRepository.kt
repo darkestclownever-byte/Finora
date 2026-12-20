@@ -17,11 +17,9 @@ import java.security.MessageDigest
 import java.util.UUID
 
 /** Firestore is the shared source of truth; Room remains the UI's offline-first cache. */
-private const val FIRESTORE_DATABASE_ID = "ai-studio-android-promptfl-784d1c15-252b-4af0-9c97-94d14f96a053"
-
 class FirebaseRepository(context: Context, private val dao: FinoraDao) {
     val auth: FirebaseAuth = FirebaseAuth.getInstance()
-    private val db: FirebaseFirestore = FirebaseFirestore.getInstance(FIRESTORE_DATABASE_ID)
+    private val db: FirebaseFirestore = FirebaseFirestore.getInstance()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val prefs = context.applicationContext.getSharedPreferences("finora_cloud", Context.MODE_PRIVATE)
     @Volatile private var householdId: String? = null
