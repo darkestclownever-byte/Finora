@@ -13,6 +13,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.tasks.await
+import java.security.MessageDigest
 import java.util.UUID
 
 /** Firestore is the shared source of truth; Room remains the UI's offline-first cache. */
@@ -237,7 +238,7 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
     suspend fun save(item: ReminderEntity) = write("reminders", item.id, item.toCloud())
     suspend fun save(item: CategoryEntity) {
         val hid = householdId ?: return
-        db.collection("households").document(hid).collection("categories").document(item.name).set(item.toCloud()).await()
+        db.collection("households").document(hid).collection("categories").document(categoryDocumentId(item.name)).set(item.toCloud()).await()
     }
     suspend fun delete(collection: String, id: Long) = deleteDoc(collection, id.toString())
     suspend fun deleteMember(item: MemberEntity) {
@@ -252,7 +253,7 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
             }
         }.await()
     }
-    suspend fun deleteCategory(name: String) = deleteDoc("categories", name)
+    suspend fun deleteCategory(name: String) = deleteDoc("categories", categoryDocumentId(name))
 
     private suspend fun write(collection: String, id: Long, data: Map<String, Any?>) {
         val hid = householdId ?: return
@@ -283,7 +284,7 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
         dao.transactions().first().forEach { batchDocs += household.collection("transactions").document(it.id.toString()) to it.toCloud() }
         dao.budgets().first().forEach { batchDocs += household.collection("budgets").document(it.id.toString()) to it.toCloud() }
         dao.reminders().first().forEach { batchDocs += household.collection("reminders").document(it.id.toString()) to it.toCloud() }
-        dao.categories().first().forEach { batchDocs += household.collection("categories").document(it.name) to it.toCloud() }
+        dao.categories().first().forEach { batchDocs += household.collection("categories").document(categoryDocumentId(it.name)) to it.toCloud() }
         batchDocs.chunked(400).forEach { chunk -> db.runBatch { batch -> chunk.forEach { (ref, value) -> batch.set(ref, value) } }.await() }
     }
 
@@ -324,6 +325,15 @@ class FirebaseRepository(context: Context, private val dao: FinoraDao) {
     private fun DocumentSnapshot.toCategory() = CategoryEntity(name = getString("name") ?: id, type = getString("type").orEmpty())
     private fun DocumentSnapshot.long(key: String, default: Long = 0L) = getLong(key) ?: default
     private fun DocumentSnapshot.double(key: String) = getDouble(key) ?: getLong(key)?.toDouble() ?: 0.0
+}
+
+private fun categoryDocumentId(name: String): String {
+    val bytes = name.toByteArray(Charsets.UTF_8)
+    val reserved = name.startsWith("__") && name.endsWith("__")
+    val isValid = name.isNotEmpty() && '/' !in name && name != "." && name != ".." && !reserved && bytes.size <= 1500
+    if (isValid) return name
+    val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+    return "category_$digest"
 }
 
 private fun stableAccountId(name: String): Long =
