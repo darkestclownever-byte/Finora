@@ -1,5 +1,8 @@
 package com.ultrahacker.finora
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -37,9 +41,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.android.gms.ads.AdRequest
+import com.google.android.gms.ads.AdSize
+import com.google.android.gms.ads.AdView
+import com.google.android.gms.ads.MobileAds
+import com.google.android.gms.ads.FullScreenContentCallback
+import com.google.android.gms.ads.AdError
+import com.google.android.gms.ads.LoadAdError
+import com.google.android.gms.ads.interstitial.InterstitialAd
+import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback
+import com.google.android.gms.ads.rewarded.RewardedAd
+import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback
 import com.ultrahacker.finora.data.*
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -75,6 +91,7 @@ class MainActivity : ComponentActivity() {
     private val vm: FinoraViewModel by viewModels()
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        MobileAds.initialize(this)
         vm.setPendingInvite(InviteLink.parse(intent?.data))
         setContent { FinoraApp(vm) }
     }
@@ -83,11 +100,16 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         vm.setPendingInvite(InviteLink.parse(intent.data))
     }
+    override fun onResume() {
+        super.onResume()
+        vm.restoreSubscriptions()
+    }
 }
 
 @Composable
 private fun FinoraApp(vm: FinoraViewModel) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val activity = remember(context) { context.findActivity() }
     val authScope = rememberCoroutineScope()
     var googleBusy by remember { mutableStateOf(false) }
     val authUser by vm.authUser.collectAsStateWithLifecycle()
@@ -98,6 +120,11 @@ private fun FinoraApp(vm: FinoraViewModel) {
     val isOwner by vm.isOwner.collectAsStateWithLifecycle()
     val households by vm.households.collectAsStateWithLifecycle()
     val activeHouseholdId by vm.activeHouseholdId.collectAsStateWithLifecycle()
+    val subscriptionState by vm.subscriptionState.collectAsStateWithLifecycle()
+    var showPurchase by remember { mutableStateOf(false) }
+    var reportAdLoading by remember { mutableStateOf(false) }
+    var showReportAdPrompt by remember { mutableStateOf(false) }
+    var showReports by remember { mutableStateOf(false) }
     if (authUser == null || !sessionReady) {
         MaterialTheme(colorScheme = FinoraLightColors) {
             Surface(Modifier.fillMaxSize(), color = CanvasBg) {
@@ -139,6 +166,26 @@ private fun FinoraApp(vm: FinoraViewModel) {
         return
     }
     val snackbarHostState = remember { SnackbarHostState() }
+    val requestReports: () -> Unit = {
+        if (subscriptionState.adsRemoved) showReports = true
+        else showReportAdPrompt = true
+    }
+    val watchReportAd: () -> Unit = {
+        val host = activity
+        if (host == null) {
+            authScope.launch { snackbarHostState.showSnackbar("Could not open the rewarded ad. Please try again.") }
+        } else if (!reportAdLoading) {
+            reportAdLoading = true
+            showTestRewardedAd(
+                host,
+                onRewarded = { reportAdLoading = false; showReportAdPrompt = false; showReports = true },
+                onUnavailable = { reason ->
+                    reportAdLoading = false
+                    authScope.launch { snackbarHostState.showSnackbar(reason) }
+                }
+            )
+        }
+    }
     LaunchedEffect(authMessage) { if (authMessage.isNotBlank()) snackbarHostState.showSnackbar(authMessage) }
     var pendingCsv by remember { mutableStateOf("") }
     val csvDocument = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri -> if (uri != null) runCatching { context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(pendingCsv) } } }
@@ -150,7 +197,7 @@ private fun FinoraApp(vm: FinoraViewModel) {
     var tab by remember { mutableStateOf("Dashboard") }; var month by remember { mutableStateOf(YearMonth.now()) }
     var selectedMember by remember { mutableStateOf(0L) }; var query by remember { mutableStateOf("") }; var filterType by remember { mutableStateOf("All") }
     var showTx by remember { mutableStateOf(false) }; var editTx by remember { mutableStateOf<TransactionEntity?>(null) }
-    var showMember by remember { mutableStateOf(false) }; var showAccount by remember { mutableStateOf(false) }; var showDeleteData by remember { mutableStateOf(false) }; var showBudget by remember { mutableStateOf(false) }; var showReminder by remember { mutableStateOf(false) }; var showCategory by remember { mutableStateOf(false) }; var showReports by remember { mutableStateOf(false) }
+    var showMember by remember { mutableStateOf(false) }; var showAccount by remember { mutableStateOf(false) }; var showDeleteData by remember { mutableStateOf(false) }; var showBudget by remember { mutableStateOf(false) }; var showReminder by remember { mutableStateOf(false) }; var showCategory by remember { mutableStateOf(false) }
     var deleteTx by remember { mutableStateOf<TransactionEntity?>(null) }; var pendingReminder by remember { mutableStateOf<ReminderEntity?>(null) }; var hindi by remember { mutableStateOf(context.getSharedPreferences("finora_settings", 0).getBoolean("hindi", false)) }
     val monthKey = month.toString()
     val monthTx = txs.filter { monthFor(it.date) == monthKey && (selectedMember == 0L || it.payerMemberId == selectedMember || splitMap(it.beneficiarySplits).containsKey(selectedMember)) }
@@ -164,7 +211,9 @@ private fun FinoraApp(vm: FinoraViewModel) {
 
     MaterialTheme(colorScheme = FinoraLightColors) {
         Scaffold(containerColor = CanvasBg, snackbarHost = { SnackbarHost(snackbarHostState) }, bottomBar = {
-            NavigationBar(containerColor = DeepGreen, contentColor = Color.White, tonalElevation = 0.dp) {
+            Column(Modifier.fillMaxWidth().background(Color.White)) {
+                if (!subscriptionState.adsRemoved) FinoraTestBanner()
+                NavigationBar(containerColor = DeepGreen, contentColor = Color.White, tonalElevation = 0.dp) {
                 listOf("Dashboard" to Icons.Default.Home, "Transactions" to Icons.Default.ReceiptLong, "Budgets" to Icons.Default.PieChart, "Family" to Icons.Default.Groups, "Settings" to Icons.Default.Settings).forEach { (label, icon) ->
                     NavigationBarItem(
                         selected = tab == label,
@@ -180,6 +229,7 @@ private fun FinoraApp(vm: FinoraViewModel) {
                         )
                     )
                 }
+                }
             }
         }, floatingActionButton = {
             if (tab == "Dashboard" || tab == "Transactions") ExtendedFloatingActionButton(onClick = { editTx = null; showTx = true }, containerColor = Gold, contentColor = DeepGreen, shape = RoundedCornerShape(18.dp), elevation = FloatingActionButtonDefaults.elevation(6.dp), icon = { Icon(Icons.Default.Add, null) }, text = { Text(if (hindi) "जोड़ें" else "Add transaction", fontWeight = FontWeight.Bold) })
@@ -187,15 +237,22 @@ private fun FinoraApp(vm: FinoraViewModel) {
             Column(Modifier.fillMaxSize().padding(padding)) {
                 if (!ready) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Jade) }
                 else when (tab) {
-                    "Dashboard" -> DashboardScreen(month, { month = month.plusMonths(1) }, { month = month.minusMonths(1) }, members, selectedMember, { selectedMember = it }, monthTx, monthIncome, monthExpense, remaining, budgetTotal, accounts, txs, reminders, onTransaction = { tx -> if(tx.createdByUid==authUser?.uid) { editTx = tx; showTx = true } }, onReminders = { showReminder = true }, onRecordReminder = { reminder -> pendingReminder=reminder; editTx = TransactionEntity(amount=reminder.amount,date=reminder.dueDate,type=reminder.transactionType,category=reminder.category,accountId=reminder.accountId,description=reminder.title,payerMemberId=members.firstOrNull()?.id?:0L); showTx=true }, onReports = { showReports = true }, hindi = hindi)
+                    "Dashboard" -> DashboardScreen(month, { month = month.plusMonths(1) }, { month = month.minusMonths(1) }, members, selectedMember, { selectedMember = it }, monthTx, monthIncome, monthExpense, remaining, budgetTotal, accounts, txs, reminders, onTransaction = { tx -> if(tx.createdByUid==authUser?.uid) { editTx = tx; showTx = true } }, onReminders = { showReminder = true }, onRecordReminder = { reminder -> pendingReminder=reminder; editTx = TransactionEntity(amount=reminder.amount,date=reminder.dueDate,type=reminder.transactionType,category=reminder.category,accountId=reminder.accountId,description=reminder.title,payerMemberId=members.firstOrNull()?.id?:0L); showTx=true }, onReports = requestReports, hindi = hindi)
                     "Transactions" -> TransactionsScreen(filtered, accounts, members, isOwner, authUser?.uid.orEmpty(), categories.map { it.name }.distinct(), query, { query = it }, filterType, { filterType = it }, { editTx = it; showTx = true }, { deleteTx = it }, hindi)
                     "Budgets" -> BudgetsScreen(month, budgets, txs, members, isOwner, onAdd = { showBudget = true }, onDelete = { vm.deleteBudget(it) }, hindi = hindi)
                     "Family" -> FamilyScreen(members, txs, isOwner, { showMember = true }, { member -> deleteMemberConfirm(member, vm) }, { member, name -> vm.updateMember(member, name) }, hindi)
-                    else -> SettingsScreen(accounts, categories, hindi, isOwner, households, activeHouseholdId, vm::switchHousehold, { hindi = it; context.getSharedPreferences("finora_settings", 0).edit().putBoolean("hindi", it).apply() }, { showAccount = true }, { showCategory = true }, { showReports = true }, txs, members, { vm.deleteAccount(it) }, { showDeleteData = true }, { vm.signOut() })
+                    else -> SettingsScreen(accounts, categories, hindi, isOwner, households, activeHouseholdId, vm::switchHousehold, { hindi = it; context.getSharedPreferences("finora_settings", 0).edit().putBoolean("hindi", it).apply() }, { showAccount = true }, { showCategory = true }, requestReports, txs, members, { vm.deleteAccount(it) }, { showDeleteData = true }, { vm.signOut() }, subscriptionState.adsRemoved, { showPurchase = true })
                 }
             }
         }
-        if (showTx) TransactionDialog(editTx, accounts, members, currentMember, categories, onDismiss = { showTx = false; pendingReminder = null }, onSave = { vm.saveTransaction(it); pendingReminder?.let(vm::finishReminder); pendingReminder = null; showTx = false }, hindi = hindi)
+        if (showTx) TransactionDialog(editTx, accounts, members, currentMember, categories, onDismiss = { showTx = false; pendingReminder = null }, onSave = { item ->
+            vm.saveTransaction(item) { saved ->
+                if (saved && !subscriptionState.adsRemoved) activity?.let(::showTestInterstitial)
+            }
+            pendingReminder?.let(vm::finishReminder)
+            pendingReminder = null
+            showTx = false
+        }, hindi = hindi)
         if (showMember) InviteMemberDialog(onDismiss = { showMember = false }, onSend = { name, email, phone, relation ->
             vm.createInvite(name, email, phone, relation) {
                 showMember = false
@@ -205,12 +262,153 @@ private fun FinoraApp(vm: FinoraViewModel) {
         if (showBudget) BudgetDialog(month, members, categories, onDismiss = { showBudget = false }, onSave = { c,a,m -> vm.addBudget(c,a,monthKey,m); showBudget = false }, hindi = hindi)
         if (showReminder) ReminderDialog(accounts, categories, onDismiss = { showReminder = false }, onSave = { title,amount,date,cat,account,repeat,reminderType -> vm.addReminder(title,amount,date,cat,account,repeat,reminderType); showReminder = false }, hindi = hindi)
         if (showCategory) CategoryDialog(onDismiss = { showCategory = false }, onSave = { n,t -> vm.addCategory(n,t); showCategory = false }, hindi = hindi)
+        if (showReportAdPrompt && !subscriptionState.adsRemoved) AlertDialog(
+            onDismissRequest = { if (!reportAdLoading) showReportAdPrompt = false },
+            title = { Text("Unlock this report") },
+            text = { Text("Watch one rewarded ad to view this report once. You will need to watch another ad the next time you open reports.") },
+            confirmButton = {
+                TextButton(onClick = watchReportAd, enabled = !reportAdLoading) {
+                    if (reportAdLoading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    else Text("Watch ad")
+                }
+            },
+            dismissButton = { TextButton(onClick = { showReportAdPrompt = false }, enabled = !reportAdLoading) { Text("Not now") } }
+        )
         if (showReports) ReportDialog(txs, members, accounts, onDismiss = { showReports = false }, onExport = { csv -> pendingCsv = csv; csvDocument.launch("finora-transactions.csv") }, hindi = hindi)
+        if (showPurchase) PurchaseDialog(
+            state = subscriptionState,
+            onDismiss = { showPurchase = false },
+            onPurchase = { productId -> activity?.let { vm.buySubscription(it, productId) } },
+            onRestore = vm::restoreSubscriptions
+        )
         pendingInvite?.let { invite ->
             AcceptInviteDialog(member = members.firstOrNull { it.inviteId == invite.inviteId }, invite = invite, onDismiss = { vm.clearPendingInvite() }, onAccept = vm::acceptInvite, busy = authBusy, message = authMessage)
         }
         deleteTx?.let { item -> AlertDialog(onDismissRequest = { deleteTx = null }, title = { Text("Delete transaction?") }, text = { Text("This transaction will be removed from your household and synced devices.") }, confirmButton = { TextButton(onClick = { vm.deleteTransaction(item); deleteTx = null }) { Text("Delete", color = Red) } }, dismissButton = { TextButton(onClick = { deleteTx = null }) { Text("Cancel") } }) }
         if (showDeleteData) AlertDialog(onDismissRequest={showDeleteData=false},title={Text("Delete household financial activity?")},text={Text("This permanently removes transactions, budgets and reminders from the household. Accounts, family profiles and categories will remain.")},confirmButton={TextButton(onClick={vm.deleteAllHouseholdData();showDeleteData=false}){Text("Delete activity",color=Red)}},dismissButton={TextButton(onClick={showDeleteData=false}){Text("Cancel")}})
+    }
+}
+
+@Composable
+private fun PurchaseDialog(
+    state: SubscriptionUiState,
+    onDismiss: () -> Unit,
+    onPurchase: (String) -> Unit,
+    onRestore: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Finora Plus", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("Choose a subscription to remove ads and unlock reports without watching ads.", fontSize = 13.sp)
+                if (state.adsRemoved) {
+                    Text("Your subscription is active. Ads are removed.", color = Jade, fontWeight = FontWeight.SemiBold)
+                }
+                if (state.loading && state.plans.isEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text("Loading plans from Google Play…", fontSize = 12.sp)
+                    }
+                }
+                state.plans.sortedBy { it.productId }.forEach { plan ->
+                    OutlinedButton(
+                        onClick = { onPurchase(plan.productId) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, Gold.copy(alpha = .7f))
+                    ) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Text("${plan.periodLabel} — ${plan.formattedPrice}", fontWeight = FontWeight.Bold)
+                            Text(if (plan.periodLabel == "Monthly") "Billed monthly" else "Billed yearly", fontSize = 11.sp, color = Muted)
+                        }
+                    }
+                }
+                if (state.plans.isEmpty() && !state.loading) {
+                    Text("Monthly and yearly plans will appear here after they are created and activated in Google Play Console.", fontSize = 12.sp, color = Muted)
+                }
+                Text("Subscriptions renew automatically until canceled in Google Play. The price and billing period are shown above before purchase.", fontSize = 11.sp, color = Muted)
+                if (state.message.isNotBlank()) Text(state.message, fontSize = 11.sp, color = if (state.adsRemoved) Jade else MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+        dismissButton = { TextButton(onClick = onRestore) { Text("Restore purchases") } }
+    )
+}
+
+private const val ADMOB_TEST_BANNER_UNIT_ID = "ca-app-pub-3940256099942544/6300978111"
+private const val ADMOB_TEST_INTERSTITIAL_UNIT_ID = "ca-app-pub-3940256099942544/1033173712"
+private const val ADMOB_TEST_REWARDED_UNIT_ID = "ca-app-pub-3940256099942544/5224354917"
+
+private fun Context.findActivity(): Activity? {
+    var current: Context = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return current as? Activity
+}
+
+private fun showTestInterstitial(activity: Activity) {
+    InterstitialAd.load(
+        activity,
+        ADMOB_TEST_INTERSTITIAL_UNIT_ID,
+        AdRequest.Builder().build(),
+        object : InterstitialAdLoadCallback() {
+            override fun onAdLoaded(ad: InterstitialAd) { ad.show(activity) }
+            override fun onAdFailedToLoad(error: LoadAdError) = Unit
+        }
+    )
+}
+
+private fun showTestRewardedAd(activity: Activity, onRewarded: () -> Unit, onUnavailable: (String) -> Unit) {
+    RewardedAd.load(
+        activity,
+        ADMOB_TEST_REWARDED_UNIT_ID,
+        AdRequest.Builder().build(),
+        object : RewardedAdLoadCallback() {
+            override fun onAdLoaded(ad: RewardedAd) {
+                var earnedReward = false
+                var failureReported = false
+                ad.fullScreenContentCallback = object : FullScreenContentCallback() {
+                    override fun onAdDismissedFullScreenContent() {
+                        if (!earnedReward && !failureReported) onUnavailable("Watch the full ad to unlock the report.")
+                    }
+                    override fun onAdFailedToShowFullScreenContent(error: AdError) {
+                        failureReported = true
+                        onUnavailable("Rewarded ad could not be shown. Please try again.")
+                    }
+                }
+                ad.show(activity) {
+                    earnedReward = true
+                    onRewarded()
+                }
+            }
+            override fun onAdFailedToLoad(error: LoadAdError) {
+                onUnavailable("Rewarded ad is unavailable right now. Please try again.")
+            }
+        }
+    )
+}
+
+@Composable
+private fun FinoraTestBanner() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val adView = remember(context) {
+        AdView(context).apply {
+            setAdSize(AdSize.BANNER)
+            adUnitId = ADMOB_TEST_BANNER_UNIT_ID
+        }
+    }
+    DisposableEffect(adView) {
+        adView.loadAd(AdRequest.Builder().build())
+        onDispose { adView.destroy() }
+    }
+    Box(Modifier.fillMaxWidth().height(50.dp), contentAlignment = Alignment.Center) {
+        AndroidView(factory = { adView }, modifier = Modifier.width(320.dp).height(50.dp))
     }
 }
 
@@ -439,10 +637,22 @@ private val chartColors = listOf(Green, Gold, Color(0xFF6F9A8B), Color(0xFFBD765
     editing?.let{m->MemberDialog(initialName=m.name,onDismiss={editing=null},onSave={name->onUpdate(m,name);editing=null},hindi=hindi)}
 }
 
-@Composable private fun SettingsScreen(accounts:List<AccountEntity>,categories:List<CategoryEntity>,hindi:Boolean,isOwner:Boolean,households:List<HouseholdSummary>,activeHouseholdId:String,onSwitchHousehold:(String)->Unit,onHindi:(Boolean)->Unit,onAccount:()->Unit,onCategory:()->Unit,onReports:()->Unit,txs:List<TransactionEntity>,members:List<MemberEntity>,onDeleteAccount:(AccountEntity)->Unit,onDeleteData:()->Unit,onSignOut:()->Unit){
+@Composable private fun SettingsScreen(accounts:List<AccountEntity>,categories:List<CategoryEntity>,hindi:Boolean,isOwner:Boolean,households:List<HouseholdSummary>,activeHouseholdId:String,onSwitchHousehold:(String)->Unit,onHindi:(Boolean)->Unit,onAccount:()->Unit,onCategory:()->Unit,onReports:()->Unit,txs:List<TransactionEntity>,members:List<MemberEntity>,onDeleteAccount:(AccountEntity)->Unit,onDeleteData:()->Unit,onSignOut:()->Unit,adsRemoved:Boolean,onPurchase:()->Unit){
     val balances=accountBalances(accounts,txs)
     var deletingAccount by remember { mutableStateOf<AccountEntity?>(null) }
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(13.dp)){item{Text("Settings",fontSize=27.sp,fontWeight=FontWeight.Bold,fontFamily=FontFamily.Serif,color=Ink);Text("Manage your household setup and data",color=Muted,fontSize=12.sp)}
+        item {
+            Card(Modifier.fillMaxWidth().clickable(onClick = onPurchase), shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, Gold.copy(alpha = .45f)), colors = CardDefaults.cardColors(containerColor = PaleGold)) {
+                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Star, null, tint = Jade)
+                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                        Text(if (adsRemoved) "Finora Plus is active" else "Remove ads with Finora Plus", fontWeight = FontWeight.Bold, color = Ink)
+                        Text("Monthly or yearly subscription", color = Muted, fontSize = 11.sp)
+                    }
+                    Icon(Icons.Default.ChevronRight, null, tint = Muted)
+                }
+            }
+        }
         if(households.size>1) {
             val label: (HouseholdSummary) -> String = { household -> "${household.name} · ${if(household.role == "owner") "Owner" else "Member"} · ${household.id.takeLast(4)}" }
             val options = households.map(label)
@@ -458,7 +668,7 @@ private val chartColors = listOf(Green, Gold, Color(0xFF6F9A8B), Color(0xFFBD765
         item{Text("PREFERENCES",fontSize=11.sp,fontWeight=FontWeight.Bold,color=Muted,modifier=Modifier.padding(top=8.dp))}
         item{Card(shape=RoundedCornerShape(17.dp)){Row(Modifier.fillMaxWidth().padding(horizontal=15.dp,vertical=9.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Language,null,tint=Jade);Column(Modifier.weight(1f).padding(start=12.dp)){Text("Language",fontWeight=FontWeight.SemiBold);Text("English / हिन्दी",color=Muted,fontSize=11.sp)};Switch(checked=hindi,onCheckedChange=onHindi)}}}
         item{Card(shape=RoundedCornerShape(17.dp),modifier=Modifier.fillMaxWidth().clickable{onCategory()}){Row(Modifier.padding(15.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Category,null,tint=Jade);Text("Manage categories",Modifier.weight(1f).padding(start=12.dp),fontWeight=FontWeight.SemiBold);Text("${categories.size}",color=Muted);Icon(Icons.Default.ChevronRight,null,tint=Muted)}}}
-        item{Card(shape=RoundedCornerShape(17.dp),modifier=Modifier.fillMaxWidth().clickable{onReports()}){Row(Modifier.padding(15.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.FileDownload,null,tint=Jade);Column(Modifier.weight(1f).padding(start=12.dp)){Text("Reports & export",fontWeight=FontWeight.SemiBold);Text("Date range, summaries and CSV export",color=Muted,fontSize=11.sp)};Icon(Icons.Default.ChevronRight,null,tint=Muted)}}}
+        item{Card(shape=RoundedCornerShape(17.dp),modifier=Modifier.fillMaxWidth().clickable{onReports()}){Row(Modifier.padding(15.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.FileDownload,null,tint=Jade);Column(Modifier.weight(1f).padding(start=12.dp)){Text("Reports & export",fontWeight=FontWeight.SemiBold);Text(if (adsRemoved) "Date range, summaries and CSV export" else "Watch one rewarded ad for each report view",color=Muted,fontSize=11.sp)};Icon(Icons.Default.ChevronRight,null,tint=Muted)}}}
         item{Card(shape=RoundedCornerShape(18.dp)){Column(Modifier.padding(16.dp)){Text("Privacy & local storage",fontWeight=FontWeight.SemiBold);Text("Finance records sync with your Firebase household and are cached locally by Room. No bank connection, SMS access or background transaction import.",color=Muted,fontSize=12.sp,modifier=Modifier.padding(top=7.dp))}}}
         item{OutlinedButton(onClick=onSignOut,modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Logout,null);Text(" Sign out")}}
         if(isOwner)item{OutlinedButton(onClick=onDeleteData,modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.outlinedButtonColors(contentColor=Red)){Icon(Icons.Default.DeleteForever,null);Text(" Delete financial activity")}}

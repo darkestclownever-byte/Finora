@@ -42,8 +42,16 @@ dependencies {
     implementation("androidx.credentials:credentials:1.3.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
+    // AdMob 25.6 ships internal Kotlin metadata 2.4 while this app uses Kotlin 2.0;
+    // the integration calls its Java APIs, so skip only the metadata-version gate.
+    implementation("com.google.android.gms:play-services-ads:25.6.0")
+    implementation("com.android.billingclient:billing:9.2.1")
     implementation(platform("com.google.firebase:firebase-bom:33.5.1"))
     implementation("com.google.firebase:firebase-auth")
     implementation("com.google.firebase:firebase-firestore")
     implementation("com.google.mlkit:text-recognition:16.0.1")
+}
+
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+    kotlinOptions.freeCompilerArgs += "-Xskip-metadata-version-check"
 }
