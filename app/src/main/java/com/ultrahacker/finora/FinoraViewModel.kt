@@ -19,7 +19,7 @@ class FinoraViewModel(app: Application) : AndroidViewModel(app) {
     private val dao = FinoraDatabase.get(app).dao()
     private val cloud = FirebaseRepository(app, dao)
     private val subscriptions = SubscriptionManager(app)
-    val subscriptionState = subscriptions.state
+    internal val subscriptionState = subscriptions.state
     val members = dao.members().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val accounts = dao.accounts().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val transactions = dao.transactions().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -123,6 +124,7 @@ private fun FinoraApp(vm: FinoraViewModel) {
     var showPurchase by remember { mutableStateOf(false) }
     var reportAdLoading by remember { mutableStateOf(false) }
     var showReportAdPrompt by remember { mutableStateOf(false) }
+    var showReports by remember { mutableStateOf(false) }
     if (authUser == null || !sessionReady) {
         MaterialTheme(colorScheme = FinoraLightColors) {
             Surface(Modifier.fillMaxSize(), color = CanvasBg) {
@@ -195,7 +197,7 @@ private fun FinoraApp(vm: FinoraViewModel) {
     var tab by remember { mutableStateOf("Dashboard") }; var month by remember { mutableStateOf(YearMonth.now()) }
     var selectedMember by remember { mutableStateOf(0L) }; var query by remember { mutableStateOf("") }; var filterType by remember { mutableStateOf("All") }
     var showTx by remember { mutableStateOf(false) }; var editTx by remember { mutableStateOf<TransactionEntity?>(null) }
-    var showMember by remember { mutableStateOf(false) }; var showAccount by remember { mutableStateOf(false) }; var showDeleteData by remember { mutableStateOf(false) }; var showBudget by remember { mutableStateOf(false) }; var showReminder by remember { mutableStateOf(false) }; var showCategory by remember { mutableStateOf(false) }; var showReports by remember { mutableStateOf(false) }
+    var showMember by remember { mutableStateOf(false) }; var showAccount by remember { mutableStateOf(false) }; var showDeleteData by remember { mutableStateOf(false) }; var showBudget by remember { mutableStateOf(false) }; var showReminder by remember { mutableStateOf(false) }; var showCategory by remember { mutableStateOf(false) }
     var deleteTx by remember { mutableStateOf<TransactionEntity?>(null) }; var pendingReminder by remember { mutableStateOf<ReminderEntity?>(null) }; var hindi by remember { mutableStateOf(context.getSharedPreferences("finora_settings", 0).getBoolean("hindi", false)) }
     val monthKey = month.toString()
     val monthTx = txs.filter { monthFor(it.date) == monthKey && (selectedMember == 0L || it.payerMemberId == selectedMember || splitMap(it.beneficiarySplits).containsKey(selectedMember)) }
