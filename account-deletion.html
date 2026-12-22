@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Request deletion of your Finora account and associated household data.">
+  <meta name="theme-color" content="#123d31">
+  <title>Delete your Finora account</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #17362e;
+      --jade: #145746;
+      --deep: #0d3027;
+      --gold: #b08c4d;
+      --paper: #f4f1e8;
+      --card: #fffefa;
+      --muted: #65776e;
+      --line: #e5dfd0;
+      --danger-bg: #fff5e7;
+      --danger-line: #d9b56f;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font: 16px/1.65 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    header {
+      color: white;
+      background: linear-gradient(135deg, #174b3c, #09251f);
+      border-bottom: 4px solid var(--gold);
+      padding: 40px 20px 34px;
+    }
+    .wrap { width: min(760px, calc(100% - 32px)); margin-inline: auto; }
+    .brand { color: #d8bd81; font-size: .76rem; font-weight: 800; letter-spacing: .18em; }
+    h1, h2 { font-family: Georgia, "Times New Roman", serif; line-height: 1.25; }
+    h1 { margin: 10px 0 8px; font-size: clamp(2rem, 6vw, 3rem); }
+    header p { max-width: 620px; margin: 0; color: #e9eee9; }
+    main { padding: 28px 0 48px; }
+    article {
+      padding: clamp(20px, 5vw, 38px);
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      box-shadow: 0 8px 28px #17362e0c;
+    }
+    h2 { margin: 28px 0 8px; font-size: 1.35rem; }
+    h2:first-child { margin-top: 0; }
+    p { margin: 9px 0; }
+    ul { padding-left: 1.25rem; }
+    li { margin: 6px 0; }
+    a { color: var(--jade); text-underline-offset: 3px; }
+    .notice {
+      margin: 18px 0;
+      padding: 14px 16px;
+      border-left: 4px solid var(--danger-line);
+      border-radius: 0 10px 10px 0;
+      background: var(--danger-bg);
+    }
+    form { margin-top: 18px; }
+    label { display: block; margin: 0 0 7px; font-weight: 650; }
+    input[type="email"] {
+      width: 100%; min-height: 48px; padding: 11px 13px;
+      border: 1px solid #b9c4bb; border-radius: 9px;
+      color: var(--ink); background: white; font: inherit;
+    }
+    input[type="email"]:focus-visible, button:focus-visible, a:focus-visible, input[type="checkbox"]:focus-visible {
+      outline: 3px solid #c8a75f; outline-offset: 3px;
+    }
+    .check { display: flex; gap: 11px; align-items: flex-start; margin: 18px 0; font-weight: 500; }
+    .check input { width: 19px; height: 19px; flex: 0 0 auto; margin: 3px 0 0; accent-color: var(--jade); }
+    button {
+      min-height: 48px; padding: 11px 19px; border: 0; border-radius: 10px;
+      background: var(--jade); color: white; font: inherit; font-weight: 700; cursor: pointer;
+    }
+    button:hover { background: var(--deep); }
+    .help, .status, footer { color: var(--muted); font-size: .92rem; }
+    .status { min-height: 1.5em; margin-top: 12px; }
+    footer { text-align: center; padding: 0 16px 28px; }
+    @media (max-width: 520px) { body { font-size: 15px; } article { border-radius: 13px; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <div class="brand">FINORA · KP TYAGI TECH SOLUTIONS</div>
+      <h1>Request account deletion</h1>
+      <p>Use this page to ask us to delete your Finora account and the associated household data.</p>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <article>
+      <h2>What deletion means</h2>
+      <p>After we receive and verify your request, we will delete your Finora account profile and the household's shared Finora records, including financial records shared with its members. <strong>This also affects other members of that household</strong>, who may lose access to the shared history. Please make any exports you need before requesting deletion.</p>
+      <div class="notice"><strong>Subscriptions:</strong> deleting your Finora account does not cancel a Google Play subscription. Cancel it separately in <a href="https://play.google.com/store/account/subscriptions">Google Play subscriptions</a> to prevent future renewals.</div>
+
+      <h2>Send a deletion request</h2>
+      <p>Enter the email address used to sign in to Finora and confirm that you understand the shared-data impact. The button opens a pre-filled email in your email app. <strong>Your request is not sent until you review and send that email.</strong></p>
+      <form id="deletion-form">
+        <label for="account-email">Finora account email</label>
+        <input id="account-email" name="account-email" type="email" autocomplete="email" required maxlength="254" placeholder="you@example.com">
+        <label class="check" for="confirm-impact">
+          <input id="confirm-impact" name="confirm-impact" type="checkbox" required>
+          <span>I understand that deleting this account request includes deleting the shared household records and may affect every member of that household.</span>
+        </label>
+        <button type="submit">Prepare deletion request</button>
+        <p id="form-status" class="status" role="status" aria-live="polite"></p>
+      </form>
+      <p class="help">We may contact you to verify that you control the account before processing the request. Never email us your password, verification code, or payment-card details.</p>
+      <p class="help">If the email app does not open, send a message to <a href="mailto:founder@kptyagi.store?subject=Finora%20account%20and%20data%20deletion">founder@kptyagi.store</a> with the subject <strong>Finora account and data deletion</strong>. Include the email address on your Finora account and confirm that you understand the shared-household deletion impact.</p>
+      <p><a href="privacy-policy.html">Read the Finora Privacy Policy</a></p>
+    </article>
+  </main>
+  <footer>© 2026 KP Tyagi Tech Solutions · Finora · India</footer>
+  <script>
+    (() => {
+      const form = document.getElementById('deletion-form');
+      const status = document.getElementById('form-status');
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        if (!form.reportValidity()) return;
+        const email = document.getElementById('account-email').value.trim();
+        const subject = 'Finora account and data deletion';
+        const body = [
+          'I request deletion of my Finora account and associated household data.',
+          '',
+          'Finora account email: ' + email,
+          '',
+          'I understand that deleting the household data may remove shared financial records and affect every member of the household.'
+        ].join('\n');
+        const mailto = 'mailto:founder@kptyagi.store?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
+        status.textContent = 'Your email app should open with the request. Review it and press Send to submit; this page does not send or store your information.';
+        window.location.href = mailto;
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -23,6 +23,12 @@ Finora is a native Kotlin/Jetpack Compose family finance tracker. Firebase Authe
 
 Open the repository in Android Studio (current stable) with Android SDK 35 installed, or use `gradle :app:assembleDebug`. GitHub Actions builds a debug APK and uploads `finora-debug-apk`. For Firebase App Distribution, configure repository variable `FIREBASE_APP_ID`, variable `FIREBASE_TESTER_GROUPS` (comma-separated group aliases), and secret `FIREBASE_SERVICE_CREDENTIALS` (raw service-account JSON contents). Then use **Actions → Android build → Run workflow** and enable **Upload the built APK to Firebase App Distribution**. Never commit service-account credentials or share them in chat. Distribution sends testers an install invitation; Android still requires the user to accept/install the app.
 
+## Ads and ad-free subscriptions
+
+- Debug/test ads use Google's demo AdMob app, banner, interstitial and rewarded IDs. A banner appears on authenticated screens, a test interstitial is requested after a successfully saved transaction, and each report view requires the user to opt in to and complete a rewarded ad. An active subscription removes all ads and the rewarded-report gate.
+- Google Play Billing queries the subscription products `finora_no_ads_monthly` and `finora_no_ads_yearly`. Create both as auto-renewing subscriptions with active base plans in Play Console; the app displays localized prices returned by Google Play. Purchases must be tested from a Play internal testing track with licensed tester accounts.
+- Before production, replace every Google demo AdMob ID with the real AdMob app/ad-unit IDs, configure consent/privacy disclosures as applicable, and verify purchases server-side with Google Play Developer API/RTDN before relying on subscription state for paid access. The current client-side entitlement is for integration/testing and is not a substitute for server-side purchase validation.
+
 ## App features
 
 - Dashboard with Indian financial-year month navigation, family filter, monthly income/expenses/savings rate, budget remaining, category spending, six-month trends, member splits, recent transactions and reminders.

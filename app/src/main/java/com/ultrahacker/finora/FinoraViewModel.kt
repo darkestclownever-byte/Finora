@@ -1,6 +1,7 @@
 package com.ultrahacker.finora
 
 import android.app.Application
+import android.app.Activity
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.firebase.auth.FirebaseUser
@@ -17,6 +18,8 @@ import java.text.DecimalFormatSymbols
 class FinoraViewModel(app: Application) : AndroidViewModel(app) {
     private val dao = FinoraDatabase.get(app).dao()
     private val cloud = FirebaseRepository(app, dao)
+    private val subscriptions = SubscriptionManager(app)
+    val subscriptionState = subscriptions.state
     val members = dao.members().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val accounts = dao.accounts().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val transactions = dao.transactions().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -114,6 +117,8 @@ class FinoraViewModel(app: Application) : AndroidViewModel(app) {
         _pendingInvite.value = null
     }
     fun signOut() { cloud.stopSync(); cloud.auth.signOut(); _authUser.value = null; _sessionReady.value = false; _isOwner.value = false; _households.value = emptyList(); _activeHouseholdId.value = ""; _pendingInvite.value = null }
+    fun buySubscription(activity: Activity, productId: String) = subscriptions.purchase(activity, productId)
+    fun restoreSubscriptions() = subscriptions.refreshPurchases()
 
     fun acceptInvite(name: String, phone: String) = viewModelScope.launch {
         _busy.value = true; _message.value = ""
@@ -166,17 +171,22 @@ class FinoraViewModel(app: Application) : AndroidViewModel(app) {
         try { block(); _message.value = "" } catch (e: Exception) { _message.value = e.localizedMessage ?: "Could not sync this change." }
     }
 
-    fun saveTransaction(item: TransactionEntity) = viewModelScope.launch { dataJob {
-        val uid = cloud.auth.currentUser?.uid ?: error("Sign in before adding a transaction.")
-        val member = dao.members().first().firstOrNull { it.authUid == uid }
-            ?: error("Your family profile is still syncing. Please try again in a moment.")
-        if (item.id != 0L && (item.createdByUid != uid || item.payerMemberId != member.id)) {
-            error("You can edit only transactions you entered for yourself.")
+    fun saveTransaction(item: TransactionEntity, onSaved: (Boolean) -> Unit = {}) = viewModelScope.launch {
+        var saved = false
+        dataJob {
+            val uid = cloud.auth.currentUser?.uid ?: error("Sign in before adding a transaction.")
+            val member = dao.members().first().firstOrNull { it.authUid == uid }
+                ?: error("Your family profile is still syncing. Please try again in a moment.")
+            if (item.id != 0L && (item.createdByUid != uid || item.payerMemberId != member.id)) {
+                error("You can edit only transactions you entered for yourself.")
+            }
+            val owned = item.copy(payerMemberId = member.id, createdByUid = uid)
+            if (owned.id == 0L) { val created = owned.copy(id = newId()); dao.addTransaction(created); cloud.save(created) }
+            else { dao.updateTransaction(owned); cloud.save(owned) }
+            saved = true
         }
-        val owned = item.copy(payerMemberId = member.id, createdByUid = uid)
-        if (owned.id == 0L) { val created = owned.copy(id = newId()); dao.addTransaction(created); cloud.save(created) }
-        else { dao.updateTransaction(owned); cloud.save(owned) }
-    } }
+        onSaved(saved)
+    }
     fun deleteTransaction(item: TransactionEntity) = viewModelScope.launch { dataJob {
         val uid = cloud.auth.currentUser?.uid ?: error("Sign in before deleting a transaction.")
         if (!cloud.isOwner()) {
@@ -214,7 +224,7 @@ class FinoraViewModel(app: Application) : AndroidViewModel(app) {
     fun currentMonth() = YearMonth.now().toString()
     private fun newId(): Long = (java.util.UUID.randomUUID().mostSignificantBits and Long.MAX_VALUE).coerceAtLeast(1L)
 
-    override fun onCleared() { cloud.stopSync(); super.onCleared() }
+    override fun onCleared() { cloud.stopSync(); subscriptions.close(); super.onCleared() }
 
     companion object {
         val incomeCategories = listOf("Salary", "Business", "Rent", "Interest", "Gift", "Other")
