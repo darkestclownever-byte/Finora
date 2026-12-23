@@ -8,7 +8,7 @@ Finora is a native Kotlin/Jetpack Compose family finance tracker. Firebase Authe
 - Namespace / application ID: `com.ultrahacker.finora`
 - UI: Jetpack Compose + Material 3
 - Architecture: ViewModel + Room + Firebase Authentication/Firestore
-- Minimum Android: API 26; compile/target SDK: 35
+- Minimum Android: API 26; compile/target SDK: 36
 
 ## Firebase setup
 
@@ -21,7 +21,11 @@ Finora is a native Kotlin/Jetpack Compose family finance tracker. Firebase Authe
 
 ## Build and Firebase App Distribution
 
-Open the repository in Android Studio (current stable) with Android SDK 35 installed, or use `gradle :app:assembleDebug`. GitHub Actions builds a debug APK and uploads `finora-debug-apk`. For Firebase App Distribution, configure repository variable `FIREBASE_APP_ID`, variable `FIREBASE_TESTER_GROUPS` (comma-separated group aliases), and secret `FIREBASE_SERVICE_CREDENTIALS` (raw service-account JSON contents). Then use **Actions → Android build → Run workflow** and enable **Upload the built APK to Firebase App Distribution**. Never commit service-account credentials or share them in chat. Distribution sends testers an install invitation; Android still requires the user to accept/install the app.
+Open the repository in Android Studio (current stable) with Android SDK 36 installed, or use `gradle :app:assembleDebug`. GitHub Actions builds a debug APK and uploads `finora-debug-apk`. For Firebase App Distribution, configure repository variable `FIREBASE_APP_ID`, variable `FIREBASE_TESTER_GROUPS` (comma-separated group aliases), and secret `FIREBASE_SERVICE_CREDENTIALS` (raw service-account JSON contents). Then use **Actions → Android build → Run workflow** and enable **Upload the built APK to Firebase App Distribution**. Never commit service-account credentials or share them in chat. Distribution sends testers an install invitation; Android still requires the user to accept/install the app.
+
+## Signed release from GitHub Actions
+
+The manual **Build signed release** workflow option creates a signed release APK and AAB. It reads signing values only from GitHub Actions secrets and writes the keystore to the runner's temporary directory; do not store signing material in Git. Configure repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD`. If needed, set repository variable `ANDROID_KEYSTORE_TYPE` to `JKS` or `PKCS12`. Then open **Actions → Android build → Run workflow**, select **Build signed release APK and AAB**, and download the `finora-signed-release` artifact. Never paste signing passwords or key contents into chat.
 
 ## Ads and ad-free subscriptions
 
