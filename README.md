@@ -29,7 +29,7 @@ The manual **Build signed release** workflow option creates a signed, R8-minifie
 
 ## Ads and ad-free subscriptions
 
-- Debug/test ads use Google's demo AdMob app, banner, interstitial and rewarded IDs. A banner appears on authenticated screens, a test interstitial is requested after a successfully saved transaction, and each report view requires the user to opt in to and complete a rewarded ad. An active subscription removes all ads and the rewarded-report gate.
+- Release builds use the supplied live banner and interstitial unit IDs; debug builds keep Google's test units to avoid generating real-ad traffic during development. The rewarded unit and manifest AdMob App ID still use Google's test IDs because their live IDs have not yet been supplied. A banner appears on authenticated screens, an interstitial is requested after a successfully saved transaction, and each report view requires the user to opt in to and complete a rewarded ad. An active subscription removes all ads and the rewarded-report gate.
 - Google Play Billing queries the subscription products `finora_no_ads_monthly` and `finora_no_ads_yearly`. Create both as auto-renewing subscriptions with active base plans in Play Console; the app displays localized prices returned by Google Play. Purchases must be tested from a Play internal testing track with licensed tester accounts.
 - Before production, replace every Google demo AdMob ID with the real AdMob app/ad-unit IDs, configure consent/privacy disclosures as applicable, and verify purchases server-side with Google Play Developer API/RTDN before relying on subscription state for paid access. The current client-side entitlement is for integration/testing and is not a substitute for server-side purchase validation.
 
