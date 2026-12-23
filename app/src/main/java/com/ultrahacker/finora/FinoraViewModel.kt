@@ -5,6 +5,7 @@ import android.app.Activity
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.ultrahacker.finora.data.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -62,7 +63,7 @@ class FinoraViewModel(app: Application) : AndroidViewModel(app) {
                     watchPendingInvites(user)
                 } catch (e: Exception) {
                     cloud.auth.signOut()
-                    _message.value = e.localizedMessage ?: "Cloud connection failed."
+                    _message.value = authErrorMessage(e, "Cloud connection failed.")
                 }
             }
         }
@@ -164,9 +165,21 @@ class FinoraViewModel(app: Application) : AndroidViewModel(app) {
             _authUser.value = null
             _sessionReady.value = false
             _isOwner.value = false
-            _message.value = e.localizedMessage ?: "Firebase sign-in failed."
+            _message.value = authErrorMessage(e, "Firebase sign-in failed.")
         } finally { _busy.value = false }
     }
+
+    private fun authErrorMessage(error: Throwable, fallback: String): String {
+        var cause: Throwable? = error
+        while (cause != null) {
+            if (cause is FirebaseFirestoreException && cause.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                return "Google sign-in succeeded, but Firestore blocked household setup. Publish the latest firestore.rules to Firebase project finora-913377 (Firestore Database → Rules), then try again."
+            }
+            cause = cause.cause
+        }
+        return error.localizedMessage ?: fallback
+    }
+
     private suspend fun dataJob(block: suspend () -> Unit) {
         try { block(); _message.value = "" } catch (e: Exception) { _message.value = e.localizedMessage ?: "Could not sync this change." }
     }
