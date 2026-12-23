@@ -6,6 +6,12 @@ plugins {
     id("com.google.gms.google-services")
 }
 
+val releaseKeystorePath = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
+val releaseKeystorePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").orNull
+val releaseKeyAlias = providers.environmentVariable("ANDROID_KEY_ALIAS").orNull
+val releaseKeyPassword = providers.environmentVariable("ANDROID_KEY_PASSWORD").orNull
+val releaseKeystoreType = providers.environmentVariable("ANDROID_KEYSTORE_TYPE").orNull
+
 android {
     namespace = "com.ultrahacker.finora"
     compileSdk = 36
@@ -15,6 +21,23 @@ android {
         targetSdk = 36
         versionCode = 3
         versionName = "1.0"
+    }
+    signingConfigs {
+        create("release") {
+            if (!releaseKeystorePath.isNullOrBlank()) storeFile = file(releaseKeystorePath)
+            storePassword = releaseKeystorePassword
+            storeType = releaseKeystoreType
+            keyAlias = releaseKeyAlias
+            keyPassword = releaseKeyPassword
+        }
+    }
+    buildTypes {
+        getByName("release") {
+            if (!releaseKeystorePath.isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+            isMinifyEnabled = false
+        }
     }
     buildFeatures { compose = true }
     compileOptions {

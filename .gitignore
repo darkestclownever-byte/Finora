@@ -1,6 +1,7 @@
 *.iml
 .gradle/
 local.properties
+/Ultraloader_signature
 .idea/
 .DS_Store
 /build/
