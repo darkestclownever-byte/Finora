@@ -22,6 +22,7 @@ android {
         targetSdk = 36
         versionCode = 4
         versionName = "1.0"
+        manifestPlaceholders["admobAppId"] = "ca-app-pub-3940256099942544~3347511713"
     }
     signingConfigs {
         create("release") {
@@ -34,6 +35,7 @@ android {
     }
     buildTypes {
         getByName("release") {
+            manifestPlaceholders["admobAppId"] = "ca-app-pub-4941779597688921~9102319498"
             if (!releaseKeystorePath.isNullOrBlank()) {
                 signingConfig = signingConfigs.getByName("release")
             }
