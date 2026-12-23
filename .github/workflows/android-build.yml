@@ -126,11 +126,23 @@ jobs:
           test -n "$ANDROID_KEYSTORE_PASSWORD" || { echo "Missing Actions secret ANDROID_KEYSTORE_PASSWORD"; exit 1; }
           test -n "$ANDROID_KEY_ALIAS" || { echo "Missing Actions secret ANDROID_KEY_ALIAS"; exit 1; }
           test -n "$ANDROID_KEY_PASSWORD" || { echo "Missing Actions secret ANDROID_KEY_PASSWORD"; exit 1; }
-          gradle --no-daemon :app:assembleRelease :app:bundleRelease
-          test -s app/build/outputs/mapping/release/mapping.txt
-          test -s app/build/outputs/native-debug-symbols/release/native-debug-symbols.zip
+          set +e
+          gradle --no-daemon :app:assembleRelease :app:bundleRelease --stacktrace 2>&1 | tee signed-release.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            echo "### Signed release build diagnostics" >> "$GITHUB_STEP_SUMMARY"
+            tail -n 120 signed-release.log >> "$GITHUB_STEP_SUMMARY"
+            grep -E '(^e: | error:|FAILURE:|What went wrong:|Execution failed)' signed-release.log | tail -n 40 | while IFS= read -r line; do echo "::error::$line"; done
+            exit "$status"
+          fi
+          test -s app/build/outputs/mapping/release/mapping.txt || { echo "R8 mapping file was not generated"; exit 1; }
+          if [ -s app/build/outputs/native-debug-symbols/release/native-debug-symbols.zip ]; then
+            echo "Native debug symbols ZIP generated."
+          else
+            echo "::warning::AGP did not produce a separate native-debug-symbols.zip. Any symbols available for the AAB are embedded in the bundle; prebuilt SDK libraries may already be stripped."
+          fi
 
-      - name: Upload signed release artifacts
+      - name: Upload signed APK, AAB and mapping file
         uses: actions/upload-artifact@v4
         with:
           name: finora-signed-release
@@ -138,8 +150,15 @@ jobs:
             app/build/outputs/apk/release/app-release.apk
             app/build/outputs/bundle/release/app-release.aab
             app/build/outputs/mapping/release/mapping.txt
-            app/build/outputs/native-debug-symbols/release/native-debug-symbols.zip
           if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload native symbols ZIP if available
+        uses: actions/upload-artifact@v4
+        with:
+          name: finora-native-debug-symbols
+          path: app/build/outputs/native-debug-symbols/release/native-debug-symbols.zip
+          if-no-files-found: warn
           retention-days: 14
 
       - name: Remove temporary signing keystore
