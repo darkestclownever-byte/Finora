@@ -25,7 +25,7 @@ Open the repository in Android Studio (current stable) with Android SDK 36 insta
 
 ## Signed release from GitHub Actions
 
-The manual **Build signed release** workflow option creates a signed release APK and AAB. It reads signing values only from GitHub Actions secrets and writes the keystore to the runner's temporary directory; do not store signing material in Git. Configure repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD`. If needed, set repository variable `ANDROID_KEYSTORE_TYPE` to `JKS` or `PKCS12`. Then open **Actions → Android build → Run workflow**, select **Build signed release APK and AAB**, and download the `finora-signed-release` artifact. Never paste signing passwords or key contents into chat.
+The manual **Build signed release** workflow option creates a signed, R8-minified release APK and AAB, plus `mapping.txt` and `native-debug-symbols.zip` for Play Console crash/ANR diagnostics. It reads signing values only from GitHub Actions secrets and writes the keystore to the runner's temporary directory; do not store signing material in Git. Configure repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD`. If needed, set repository variable `ANDROID_KEYSTORE_TYPE` to `JKS` or `PKCS12`. Then open **Actions → Android build → Run workflow**, select **Build signed release APK and AAB**, and download the `finora-signed-release` artifact. Extract the artifact and upload `mapping.txt` and `native-debug-symbols.zip` in Play Console if requested. Never paste signing passwords or key contents into chat.
 
 ## Ads and ad-free subscriptions
 
