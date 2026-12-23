@@ -99,7 +99,7 @@ jobs:
           SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
           if [ ! -x "$SDKMANAGER" ]; then SDKMANAGER="$(command -v sdkmanager)"; fi
           yes | "$SDKMANAGER" --licenses >/dev/null
-          "$SDKMANAGER" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          "$SDKMANAGER" "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.0.12077973"
 
       - name: Set up Gradle 8.11.1
         uses: gradle/actions/setup-gradle@v4
@@ -136,10 +136,15 @@ jobs:
             exit "$status"
           fi
           test -s app/build/outputs/mapping/release/mapping.txt || { echo "R8 mapping file was not generated"; exit 1; }
-          if [ -s app/build/outputs/native-debug-symbols/release/native-debug-symbols.zip ]; then
-            echo "Native debug symbols ZIP generated."
+          SYMBOLS_ZIP=app/build/outputs/native-debug-symbols/release/native-debug-symbols.zip
+          AAB=app/build/outputs/bundle/release/app-release.aab
+          if [ -s "$SYMBOLS_ZIP" ]; then
+            echo "Native debug symbols ZIP generated at $SYMBOLS_ZIP."
+          elif unzip -Z1 "$AAB" | grep -q '^BUNDLE-METADATA/com.android.tools.build.debugsymbols/'; then
+            echo "Native debug symbols metadata is embedded in the AAB for Play Console."
+            echo "::warning::No separate native-debug-symbols.zip was generated; native debug symbols are embedded in the AAB."
           else
-            echo "::warning::AGP did not produce a separate native-debug-symbols.zip. Any symbols available for the AAB are embedded in the bundle; prebuilt SDK libraries may already be stripped."
+            echo "::warning::No native debug symbols ZIP or embedded symbols metadata found. Some prebuilt SDK libraries may have been stripped before packaging."
           fi
 
       - name: Upload signed APK, AAB and mapping file

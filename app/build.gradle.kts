@@ -15,6 +15,7 @@ val releaseKeystoreType = providers.environmentVariable("ANDROID_KEYSTORE_TYPE")
 android {
     namespace = "com.ultrahacker.finora"
     compileSdk = 36
+    ndkVersion = "27.0.12077973"
     defaultConfig {
         applicationId = "com.ultrahacker.finora"
         minSdk = 26
