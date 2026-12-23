@@ -43,7 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.AdSize
@@ -136,11 +136,11 @@ private fun FinoraApp(vm: FinoraViewModel) {
                         googleBusy = true
                         authScope.launch {
                             try {
-                                val googleOption = GetGoogleIdOption.Builder()
-                                    .setServerClientId(context.getString(R.string.default_web_client_id))
-                                    .setFilterByAuthorizedAccounts(false)
-                                    .setAutoSelectEnabled(false)
-                                    .build()
+                                // This is an explicit Google sign-in button, so use the dedicated
+                                // sign-in option rather than the account-selection/returning-user option.
+                                val googleOption = GetSignInWithGoogleOption.Builder(
+                                    context.getString(R.string.default_web_client_id)
+                                ).build()
                                 val request = GetCredentialRequest.Builder()
                                     .addCredentialOption(googleOption)
                                     .build()
