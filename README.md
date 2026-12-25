@@ -5,15 +5,16 @@ Finora is a native Kotlin/Jetpack Compose family finance tracker. Firebase Authe
 ## Project identity
 
 - App name: **Finora**
-- Namespace / application ID: `com.ultrahacker.finora`
+- Application ID (Android package): `com.kptyagi.finora`
+- Kotlin/Android namespace: `com.ultrahacker.finora` (kept unchanged to avoid an unnecessary source-package migration)
 - UI: Jetpack Compose + Material 3
 - Architecture: ViewModel + Room + Firebase Authentication/Firestore
 - Minimum Android: API 26; compile/target SDK: 36
 
 ## Firebase setup
 
-1. `app/google-services.json` must be the Firebase Android client config for package `com.ultrahacker.finora`.
-2. In Firebase Console → Authentication → Sign-in method, enable **Email/Password** and **Google**. Add the app's debug and release SHA-1 fingerprints in Project settings → Your apps, then download a fresh `google-services.json` for `com.ultrahacker.finora`. Create the Standard Firestore **`(default)`** database.
+1. `app/google-services.json` must be the Firebase Android client config for package `com.kptyagi.finora`.
+2. In Firebase Console → Authentication → Sign-in method, enable **Email/Password** and **Google**. Add the new app's debug and release SHA-1 fingerprints in Project settings → Your apps, then download a fresh `google-services.json` for `com.kptyagi.finora`. Create the Standard Firestore **`(default)`** database.
 3. Publish `firestore.rules` in Firestore → Rules and the configured invite-query index (or run `firebase deploy --project finora-913377 --only firestore:rules,firestore:indexes`). The app targets the default database and does not use Firebase Storage, so a Storage billing-plan upgrade is not required.
 4. For invite email delivery, install Firebase's Trigger Email extension and configure an SMTP provider in the extension settings. It watches the `mail` collection written by Finora. This server-side extension requires the Blaze plan and may incur Google Cloud/email provider charges; without it, invites still appear in Finora but no invite email is sent. Never put SMTP credentials in the Android app.
 5. Email/password registration sends a Firebase verification link and defers household creation until the user verifies and signs in again. Google sign-in uses Credential Manager and requires Google authentication to be enabled plus the Firebase web OAuth client ID in `google-services.json`. A member invite stores the required name, email, mobile number and relation. The invitee signs in with the invited email and accepts in Finora. Email verification is required; mobile is matched to the invite record but is not phone-OTP verified. Existing users can accept invites too; each joined household is retained and can be switched in Settings.
