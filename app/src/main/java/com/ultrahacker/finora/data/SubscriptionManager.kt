@@ -2,6 +2,12 @@ package com.ultrahacker.finora.data
 
 import android.app.Activity
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
 import com.android.billingclient.api.AcknowledgePurchaseParams
 import com.android.billingclient.api.BillingClient
 import com.android.billingclient.api.BillingClientStateListener
@@ -30,6 +36,8 @@ internal data class SubscriptionPlan(
 internal data class SubscriptionUiState(
     val billingReady: Boolean = false,
     val adsRemoved: Boolean = false,
+    val manualAdFree: Boolean = false,
+    val manualAdFreeExpiresAtMillis: Long? = null,
     val loading: Boolean = true,
     val plans: List<SubscriptionPlan> = emptyList(),
     val message: String = ""
@@ -44,6 +52,51 @@ internal class SubscriptionManager(context: Context) : PurchasesUpdatedListener 
     )
     val state = mutableState.asStateFlow()
 
+    private val firebaseAuth = FirebaseAuth.getInstance()
+    private val firestore = FirebaseFirestore.getInstance()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var playPurchaseAdsRemoved = preferences.getBoolean("ads_removed", false)
+    private var manualAdFree = false
+    private var manualAdFreeExpiresAtMillis: Long? = null
+    private var manualEntitlementListener: ListenerRegistration? = null
+    private val manualGrantExpiry = Runnable {
+        manualAdFree = false
+        manualAdFreeExpiresAtMillis = null
+        publishAdFreeState()
+    }
+    private val authStateListener = FirebaseAuth.AuthStateListener { auth ->
+        manualEntitlementListener?.remove()
+        manualEntitlementListener = null
+        mainHandler.removeCallbacks(manualGrantExpiry)
+        manualAdFree = false
+        manualAdFreeExpiresAtMillis = null
+        publishAdFreeState()
+
+        val uid = auth.currentUser?.uid
+        if (uid != null) {
+            manualEntitlementListener = firestore.collection("users").document(uid)
+                .collection("entitlements").document("adFree")
+                .addSnapshotListener { snapshot, error ->
+                    if (firebaseAuth.currentUser?.uid != uid) return@addSnapshotListener
+                    if (error != null) {
+                        mainHandler.removeCallbacks(manualGrantExpiry)
+                        manualAdFree = false
+                        manualAdFreeExpiresAtMillis = null
+                        publishAdFreeState()
+                        return@addSnapshotListener
+                    }
+                    val rawExpiry = snapshot?.get("expiresAt")
+                    val expiryMillis = (rawExpiry as? Timestamp)?.toDate()?.time
+                    val expiryIsValid = rawExpiry == null || expiryMillis != null
+                    manualAdFreeExpiresAtMillis = expiryMillis
+                    manualAdFree = snapshot?.getBoolean("enabled") == true && expiryIsValid &&
+                        (expiryMillis == null || expiryMillis > System.currentTimeMillis())
+                    scheduleManualGrantExpiry()
+                    publishAdFreeState()
+                }
+        }
+    }
+
     private val billingClient = BillingClient.newBuilder(appContext)
         .setListener(this)
         .enablePendingPurchases(
@@ -54,7 +107,10 @@ internal class SubscriptionManager(context: Context) : PurchasesUpdatedListener 
         .enableAutoServiceReconnection()
         .build()
 
-    init { connect() }
+    init {
+        firebaseAuth.addAuthStateListener(authStateListener)
+        connect()
+    }
 
     private fun connect() {
         billingClient.startConnection(object : BillingClientStateListener {
@@ -136,7 +192,7 @@ internal class SubscriptionManager(context: Context) : PurchasesUpdatedListener 
                 it.purchaseState == Purchase.PurchaseState.PURCHASED &&
                     it.products.any { productId -> productId == MONTHLY_NO_ADS_PRODUCT_ID || productId == YEARLY_NO_ADS_PRODUCT_ID }
             }
-            setAdsRemoved(active.isNotEmpty())
+            setPlayPurchaseAdsRemoved(active.isNotEmpty())
             active.forEach(::acknowledgeIfNeeded)
             mutableState.value = mutableState.value.copy(message = "")
         }
@@ -182,7 +238,7 @@ internal class SubscriptionManager(context: Context) : PurchasesUpdatedListener 
         if (!isOurPlan) return
         when (purchase.purchaseState) {
             Purchase.PurchaseState.PURCHASED -> {
-                setAdsRemoved(true)
+                setPlayPurchaseAdsRemoved(true)
                 acknowledgeIfNeeded(purchase)
                 mutableState.value = mutableState.value.copy(message = "Subscription active. Ads are removed.")
             }
@@ -205,12 +261,33 @@ internal class SubscriptionManager(context: Context) : PurchasesUpdatedListener 
         }
     }
 
-    private fun setAdsRemoved(removed: Boolean) {
-        preferences.edit().putBoolean("ads_removed", removed).apply()
-        mutableState.value = mutableState.value.copy(adsRemoved = removed)
+    private fun setPlayPurchaseAdsRemoved(removed: Boolean) {
+        playPurchaseAdsRemoved = removed
+        publishAdFreeState()
+    }
+
+    private fun publishAdFreeState() {
+        preferences.edit().putBoolean("ads_removed", playPurchaseAdsRemoved).apply()
+        mutableState.value = mutableState.value.copy(
+            adsRemoved = playPurchaseAdsRemoved || manualAdFree,
+            manualAdFree = manualAdFree,
+            manualAdFreeExpiresAtMillis = manualAdFreeExpiresAtMillis
+        )
+    }
+
+    private fun scheduleManualGrantExpiry() {
+        mainHandler.removeCallbacks(manualGrantExpiry)
+        val expiresAt = manualAdFreeExpiresAtMillis ?: return
+        if (manualAdFree) {
+            mainHandler.postDelayed(manualGrantExpiry, (expiresAt - System.currentTimeMillis()).coerceAtLeast(0L))
+        }
     }
 
     fun close() {
+        firebaseAuth.removeAuthStateListener(authStateListener)
+        manualEntitlementListener?.remove()
+        manualEntitlementListener = null
+        mainHandler.removeCallbacks(manualGrantExpiry)
         if (billingClient.isReady) billingClient.endConnection()
     }
 }

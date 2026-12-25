@@ -65,6 +65,15 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Manually granted ad-free access is written only by a trusted project admin
+    // through the Firebase Console or Admin SDK. Signed-in users may read their
+    // own entitlement; client writes are deliberately denied.
+    match /users/{uid}/entitlements/{entitlementId} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
     match /users/{uid}/households/{householdId} {
       allow get, list: if signedIn() && request.auth.uid == uid;
       allow create: if signedIn() && request.auth.uid == uid
