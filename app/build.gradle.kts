@@ -15,12 +15,14 @@ val releaseKeystoreType = providers.environmentVariable("ANDROID_KEYSTORE_TYPE")
 android {
     namespace = "com.ultrahacker.finora"
     compileSdk = 36
+    ndkVersion = "27.0.12077973"
     defaultConfig {
         applicationId = "com.ultrahacker.finora"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
+        versionCode = 5
         versionName = "1.0"
+        manifestPlaceholders["admobAppId"] = "ca-app-pub-3940256099942544~3347511713"
     }
     signingConfigs {
         create("release") {
@@ -33,13 +35,24 @@ android {
     }
     buildTypes {
         getByName("release") {
+            manifestPlaceholders["admobAppId"] = "ca-app-pub-4941779597688921~9102319498"
             if (!releaseKeystorePath.isNullOrBlank()) {
                 signingConfig = signingConfigs.getByName("release")
             }
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+            ndk {
+                debugSymbolLevel = "FULL"
+            }
         }
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

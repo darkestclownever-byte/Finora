@@ -43,7 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.AdSize
@@ -136,11 +136,11 @@ private fun FinoraApp(vm: FinoraViewModel) {
                         googleBusy = true
                         authScope.launch {
                             try {
-                                val googleOption = GetGoogleIdOption.Builder()
-                                    .setServerClientId(context.getString(R.string.default_web_client_id))
-                                    .setFilterByAuthorizedAccounts(false)
-                                    .setAutoSelectEnabled(false)
-                                    .build()
+                                // This is an explicit Google sign-in button, so use the dedicated
+                                // sign-in option rather than the account-selection/returning-user option.
+                                val googleOption = GetSignInWithGoogleOption.Builder(
+                                    context.getString(R.string.default_web_client_id)
+                                ).build()
                                 val request = GetCredentialRequest.Builder()
                                     .addCredentialOption(googleOption)
                                     .build()
@@ -341,6 +341,8 @@ private fun PurchaseDialog(
 
 private const val ADMOB_TEST_BANNER_UNIT_ID = "ca-app-pub-3940256099942544/6300978111"
 private const val ADMOB_TEST_INTERSTITIAL_UNIT_ID = "ca-app-pub-3940256099942544/1033173712"
+private const val ADMOB_BANNER_UNIT_ID = "ca-app-pub-4941779597688921/4452628040"
+private const val ADMOB_INTERSTITIAL_UNIT_ID = "ca-app-pub-4941779597688921/1634893012"
 private const val ADMOB_TEST_REWARDED_UNIT_ID = "ca-app-pub-3940256099942544/5224354917"
 
 private fun Context.findActivity(): Activity? {
@@ -355,7 +357,7 @@ private fun Context.findActivity(): Activity? {
 private fun showTestInterstitial(activity: Activity) {
     InterstitialAd.load(
         activity,
-        ADMOB_TEST_INTERSTITIAL_UNIT_ID,
+        if (BuildConfig.DEBUG) ADMOB_TEST_INTERSTITIAL_UNIT_ID else ADMOB_INTERSTITIAL_UNIT_ID,
         AdRequest.Builder().build(),
         object : InterstitialAdLoadCallback() {
             override fun onAdLoaded(ad: InterstitialAd) { ad.show(activity) }
@@ -400,7 +402,7 @@ private fun FinoraTestBanner() {
     val adView = remember(context) {
         AdView(context).apply {
             setAdSize(AdSize.BANNER)
-            adUnitId = ADMOB_TEST_BANNER_UNIT_ID
+            adUnitId = if (BuildConfig.DEBUG) ADMOB_TEST_BANNER_UNIT_ID else ADMOB_BANNER_UNIT_ID
         }
     }
     DisposableEffect(adView) {
