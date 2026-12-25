@@ -17,10 +17,10 @@ android {
     compileSdk = 36
     ndkVersion = "27.0.12077973"
     defaultConfig {
-        applicationId = "com.ultrahacker.finora"
+        applicationId = "com.kptyagi.finora"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
+        versionCode = 1
         versionName = "1.0"
         manifestPlaceholders["admobAppId"] = "ca-app-pub-3940256099942544~3347511713"
     }
