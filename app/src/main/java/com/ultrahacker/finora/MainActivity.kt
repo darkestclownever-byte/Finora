@@ -241,7 +241,7 @@ private fun FinoraApp(vm: FinoraViewModel) {
                     "Transactions" -> TransactionsScreen(filtered, accounts, members, isOwner, authUser?.uid.orEmpty(), categories.map { it.name }.distinct(), query, { query = it }, filterType, { filterType = it }, { editTx = it; showTx = true }, { deleteTx = it }, hindi)
                     "Budgets" -> BudgetsScreen(month, budgets, txs, members, isOwner, onAdd = { showBudget = true }, onDelete = { vm.deleteBudget(it) }, hindi = hindi)
                     "Family" -> FamilyScreen(members, txs, isOwner, { showMember = true }, { member -> deleteMemberConfirm(member, vm) }, { member, name -> vm.updateMember(member, name) }, hindi)
-                    else -> SettingsScreen(accounts, categories, hindi, isOwner, households, activeHouseholdId, vm::switchHousehold, { hindi = it; context.getSharedPreferences("finora_settings", 0).edit().putBoolean("hindi", it).apply() }, { showAccount = true }, { showCategory = true }, requestReports, txs, members, { vm.deleteAccount(it) }, { showDeleteData = true }, { vm.signOut() }, subscriptionState.adsRemoved, { showPurchase = true })
+                    else -> SettingsScreen(accounts, categories, hindi, isOwner, households, activeHouseholdId, vm::switchHousehold, { hindi = it; context.getSharedPreferences("finora_settings", 0).edit().putBoolean("hindi", it).apply() }, { showAccount = true }, { showCategory = true }, requestReports, txs, members, { vm.deleteAccount(it) }, { showDeleteData = true }, { vm.signOut() }, subscriptionState.adsRemoved, subscriptionState.manualAdFree, subscriptionState.manualAdFreeExpiresAtMillis, { showPurchase = true })
                 }
             }
         }
@@ -305,8 +305,13 @@ private fun PurchaseDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text("Choose a subscription to remove ads and unlock reports without watching ads.", fontSize = 13.sp)
-                if (state.adsRemoved) {
-                    Text("Your subscription is active. Ads are removed.", color = Jade, fontWeight = FontWeight.SemiBold)
+                if (state.manualAdFree) {
+                    val expiry = state.manualAdFreeExpiresAtMillis?.let {
+                        " · Until ${java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalDate().format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.getDefault()))}"
+                    } ?: " · No expiry"
+                    Text("Manual ad-free access is active$expiry.", color = Jade, fontWeight = FontWeight.SemiBold)
+                } else if (state.adsRemoved) {
+                    Text("Your Google Play subscription is active. Ads are removed.", color = Jade, fontWeight = FontWeight.SemiBold)
                 }
                 if (state.loading && state.plans.isEmpty()) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -639,7 +644,7 @@ private val chartColors = listOf(Green, Gold, Color(0xFF6F9A8B), Color(0xFFBD765
     editing?.let{m->MemberDialog(initialName=m.name,onDismiss={editing=null},onSave={name->onUpdate(m,name);editing=null},hindi=hindi)}
 }
 
-@Composable private fun SettingsScreen(accounts:List<AccountEntity>,categories:List<CategoryEntity>,hindi:Boolean,isOwner:Boolean,households:List<HouseholdSummary>,activeHouseholdId:String,onSwitchHousehold:(String)->Unit,onHindi:(Boolean)->Unit,onAccount:()->Unit,onCategory:()->Unit,onReports:()->Unit,txs:List<TransactionEntity>,members:List<MemberEntity>,onDeleteAccount:(AccountEntity)->Unit,onDeleteData:()->Unit,onSignOut:()->Unit,adsRemoved:Boolean,onPurchase:()->Unit){
+@Composable private fun SettingsScreen(accounts:List<AccountEntity>,categories:List<CategoryEntity>,hindi:Boolean,isOwner:Boolean,households:List<HouseholdSummary>,activeHouseholdId:String,onSwitchHousehold:(String)->Unit,onHindi:(Boolean)->Unit,onAccount:()->Unit,onCategory:()->Unit,onReports:()->Unit,txs:List<TransactionEntity>,members:List<MemberEntity>,onDeleteAccount:(AccountEntity)->Unit,onDeleteData:()->Unit,onSignOut:()->Unit,adsRemoved:Boolean,manualAdFree:Boolean,manualAdFreeExpiresAtMillis:Long?,onPurchase:()->Unit){
     val balances=accountBalances(accounts,txs)
     var deletingAccount by remember { mutableStateOf<AccountEntity?>(null) }
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(13.dp)){item{Text("Settings",fontSize=27.sp,fontWeight=FontWeight.Bold,fontFamily=FontFamily.Serif,color=Ink);Text("Manage your household setup and data",color=Muted,fontSize=12.sp)}
@@ -649,7 +654,12 @@ private val chartColors = listOf(Green, Gold, Color(0xFF6F9A8B), Color(0xFFBD765
                     Icon(Icons.Default.Star, null, tint = Jade)
                     Column(Modifier.weight(1f).padding(start = 12.dp)) {
                         Text(if (adsRemoved) "Finora Plus is active" else "Remove ads with Finora Plus", fontWeight = FontWeight.Bold, color = Ink)
-                        Text("Monthly or yearly subscription", color = Muted, fontSize = 11.sp)
+                        val accessLabel = if (manualAdFree) {
+                            manualAdFreeExpiresAtMillis?.let { millis ->
+                                "Manual access · Until ${java.time.Instant.ofEpochMilli(millis).atZone(java.time.ZoneId.systemDefault()).toLocalDate().format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.getDefault()))}"
+                            } ?: "Manual access · No expiry"
+                        } else "Monthly or yearly subscription"
+                        Text(accessLabel, color = Muted, fontSize = 11.sp)
                     }
                     Icon(Icons.Default.ChevronRight, null, tint = Muted)
                 }
